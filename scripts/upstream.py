@@ -34,6 +34,8 @@ def replace_once(path,pattern,replacement):
 def prepare(expected):
     latest,schema=official(expected['commit'])
     if latest!=expected or not changed(latest): raise SystemExit('candidate no longer matches discovery or is unchanged')
+    if tuple(map(int,latest['version'].split('.')))<tuple(map(int,PIN['version'].split('.'))):
+        raise SystemExit('upstream downgrade is not an automatic update')
     url=f"https://raw.githubusercontent.com/tdlib/td/{latest['commit']}/LICENSE_1_0.txt"
     if hashlib.sha256(fetch(url)).hexdigest()!=PIN['license_sha256']:
         raise SystemExit('upstream license changed; review manually')

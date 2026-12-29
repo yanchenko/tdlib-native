@@ -35,4 +35,9 @@ fi
 cmake -S "$src" -B "$buildroot/build" -DCMAKE_BUILD_TYPE=Release "${extra[@]}" \
   -DTD_ENABLE_LTO=OFF -DTD_INSTALL_STATIC_LIBRARIES=OFF
 cmake --build "$buildroot/build" --target tdjson --parallel "${TDLIB_BUILD_JOBS:-2}"
-find "$buildroot/build" -type f \( -name 'libtdjson.so*' -o -name 'libtdjson*.dylib' -o -name 'tdjson.dll' \) -print
+native_files="$(find "$buildroot/build" -type f \( -name 'libtdjson.so*' -o -name 'libtdjson*.dylib' -o -name 'tdjson.dll' \) -print)"
+test -n "$native_files"
+while IFS= read -r native; do
+  printf 'Built native shared library: %s\n' "$native"
+  python3 scripts/native-size.py "$native"
+done <<< "$native_files"

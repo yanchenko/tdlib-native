@@ -22,6 +22,9 @@ jobs:
       - run: rustup toolchain install 1.96.0 --profile minimal
       - run: python scripts/generate.py --check
       - run: python scripts/test_verify_macos_artifact.py
+      - run: python scripts/test_release_gate.py
+      - run: python scripts/test_native_archive.py
+      - run: python scripts/test_linux_artifact.py
       - run: cargo +1.96.0 test --locked --all-features
       - run: cargo +1.96.0 package --locked
       - run: cargo +1.96.0 publish --locked --dry-run
@@ -41,13 +44,67 @@ jobs:
           rustup toolchain install 1.96.0 --profile minimal
           cargo +1.96.0 test --locked --features native --lib --no-run --message-format=json > test-artifacts.json
           testbin="$(python3 -c 'import json; print(next(x["executable"] for l in open("test-artifacts.json") if (x:=json.loads(l)).get("executable") and x.get("profile",{}).get("test")))' )"
-          native="$(find "$PWD/native-build/build" -type f -name 'libtdjson.so*' | head -n1)"
-          test -n "$native"
+          native="$(find "$PWD/native-build/build" -type f -name 'libtdjson.so*')"
+          test -n "$native" && test "$(printf '%s\n' "$native" | wc -l)" -eq 1
+          native_sha="$(sha256sum "$native" | awk '{print $1}')"
+          printf 'TESTED_TDLIB_PATH=%s\nTESTED_TDLIB_SHA=%s\n' "$native" "$native_sha" >> "$GITHUB_ENV"
           scratch="$(mktemp -d)"
           cd "$scratch"
           sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups env -i HOME="$scratch" TDLIB_NATIVE_SMOKE_OFFLINE=1 TDLIB_NATIVE_SMOKE_LIBRARY="$native" "$testbin" native::tests::native_version_and_lifecycle --ignored --exact
           cd -
           rmdir "$scratch"
+      - name: Package the exact tested Linux shared library
+        shell: bash
+        run: |
+          test "$(sha256sum "$TESTED_TDLIB_PATH" | awk '{print $1}')" = "$TESTED_TDLIB_SHA"
+          python3 scripts/linux-artifact.py --pack "$TESTED_TDLIB_PATH" native-build/td native-build/linux-artifact
+          python3 scripts/linux-artifact.py --verify native-build/linux-artifact --expected-wrapper-commit "$GITHUB_SHA" --expected-run-id "$GITHUB_RUN_ID" --expected-repository "$GITHUB_REPOSITORY"
+          python3 scripts/native-archive.py --pack native-build/linux-artifact native-build/linux-archive/tdlib-native-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tdlib-native-linux-x86_64-trial
+          path: native-build/linux-archive/
+          if-no-files-found: error
+          retention-days: 7
+  consumer-linux:
+    needs: native-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: tdlib-native-linux-x86_64-trial
+          path: ${{ runner.temp }}/tdlib-archive
+      - name: Verify exact runtime artifact
+        run: |
+          test ! -e native-build
+          python3 scripts/native-archive.py --extract "$RUNNER_TEMP/tdlib-archive/tdlib-native-linux-x86_64.tar.gz" "$RUNNER_TEMP/tdlib-artifact"
+          python3 scripts/linux-artifact.py --verify "$RUNNER_TEMP/tdlib-artifact" --expected-wrapper-commit "$GITHUB_SHA" --expected-run-id "$GITHUB_RUN_ID" --expected-repository "$GITHUB_REPOSITORY"
+      - name: Compile Rust consumer only
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          cargo +1.96.0 test --locked --features native --lib --no-run --message-format=json > test-artifacts.json
+      - name: Verify actual Linux artifact without network or TDLib rebuild
+        run: |
+          testbin="$(python3 -c 'import json; print(next(x["executable"] for l in open("test-artifacts.json") if (x:=json.loads(l)).get("executable") and x.get("profile",{}).get("test")))' )"
+          native="$RUNNER_TEMP/tdlib-artifact/libtdjson.so"
+          scratch="$(mktemp -d)"
+          cd "$scratch"
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups env -i HOME="$scratch" TDLIB_NATIVE_SMOKE_OFFLINE=1 TDLIB_NATIVE_SMOKE_LIBRARY="$native" "$testbin" native::tests::native_version_and_lifecycle --ignored --exact
+          cd -
+          rmdir "$scratch"
+          test ! -e native-build
+      - name: Retain verified artifact from trusted main only
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tdlib-native-linux-x86_64
+          path: ${{ runner.temp }}/tdlib-archive/
+          if-no-files-found: error
+          retention-days: 30
   native-macos:
     runs-on: macos-15
     timeout-minutes: 120
@@ -61,10 +118,11 @@ jobs:
       - run: brew install gperf openssl@3
       - run: bash scripts/native-build.sh
       - run: bash scripts/package-macos-artifact.sh
+      - run: python3 scripts/native-archive.py --pack native-build/macos-artifact native-build/macos-archive/tdlib-native-macos-arm64.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: tdlib-native-macos-arm64-trial
-          path: native-build/macos-artifact/
+          path: native-build/macos-archive/
           if-no-files-found: error
           retention-days: 7
   consumer-macos:
@@ -78,12 +136,12 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: tdlib-native-macos-arm64-trial
-          path: ${{ runner.temp }}/tdlib-artifact
+          path: ${{ runner.temp }}/tdlib-archive
       - name: Verify source and artifact identity
         shell: bash
         run: |
           test ! -e native-build
-          (cd "$RUNNER_TEMP/tdlib-artifact" && shasum -a 256 -c SHA256SUMS)
+          python3 scripts/native-archive.py --extract "$RUNNER_TEMP/tdlib-archive/tdlib-native-macos-arm64.tar.gz" "$RUNNER_TEMP/tdlib-artifact"
           python3 scripts/verify-macos-artifact.py "$RUNNER_TEMP/tdlib-artifact" --expected-wrapper-commit "$GITHUB_SHA" --expected-run-id "$GITHUB_RUN_ID" --expected-repository "$GITHUB_REPOSITORY"
       - name: Compile Rust consumer only; no TDLib rebuild
         run: |
@@ -105,6 +163,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: tdlib-native-macos-arm64
-          path: ${{ runner.temp }}/tdlib-artifact/
+          path: ${{ runner.temp }}/tdlib-archive/
           if-no-files-found: error
           retention-days: 30

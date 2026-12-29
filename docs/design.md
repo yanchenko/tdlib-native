@@ -62,7 +62,7 @@ pre-1.0 crate minor version (potential API break); a version-only upgrade bumps
 the patch. License changes require manual review. Candidate generation,
 diff, Rust tests and cargo publish dry-run run with read-only repository
 permissions. A separate write-scoped job applies only an expected file patch
-and opens a review PR; it never executes generated code with write credentials.
+and opens a draft review PR; it never executes generated code with write credentials.
 A failed run opens a deduplicated actionable issue, not a release. GitHub must
 allow Actions to create pull requests; if GitHub-token-created PRs do not
 trigger CI automatically, run CI manually before merging. Native build and
@@ -70,7 +70,7 @@ review remain release gates.
 
 Crates.io trusted publishing is opted into on the crate settings after a
 verified first publication and repo/workflow/environment configuration. The
-manual workflow defaults to dry-run, verifies exact-head full CI success before publication, and performs tokenless OIDC publication
+manual workflow defaults to dry-run, is disabled for publication until separately configured, verifies formal exact-head independent approval and complete CI on the reviewed and merged heads before publication, and performs tokenless OIDC publication
 only when explicitly enabled. No fallback API token is embedded or requested.
 
 The generated request trait is sealed and generated methods carry their exact
@@ -84,7 +84,7 @@ can still resolve after the Closed update. A retired/unknown reply is ignored
 without exposing its payload. A failed Close is terminal for the local client:
 callers must not infer rollback or retry automatically.
 
-## Apple Silicon binary artifact and clean consumer
+## Native binary artifacts and clean consumers
 
 The source-built macOS CI job targets ARM64 with a declared macOS 15.0 deployment
 target and links the runner's OpenSSL static libraries. The packager refuses any
@@ -101,12 +101,32 @@ install native build dependencies, or compile TDLib. The checksum and ad-hoc sig
 proceed if local network socket bind succeeds. The Linux smoke checks its own
 process network namespace. Neither starts an authenticated account.
 
-The producer uploads only a `-trial` artifact. After the clean consumer job
-succeeds, only a trusted main-branch run retains the same verified bytes as
-`tdlib-native-macos-arm64`. Do not install trial/PR artifacts. From the exact
-trusted GitHub Actions run, download the non-trial artifact, verify it with
-`python3 scripts/verify-macos-artifact.py /absolute/path/to/artifact --expected-wrapper-commit <trusted-sha> --expected-run-id <trusted-run-id>`, and explicitly
-load the trusted artifact's absolute `libtdjson.dylib` path in your application.
-Artifact retention is 30 days; no binary is claimed usable unless its clean
-consumer check passed. Native distribution for Windows or Linux is not yet
-included.
+The Linux source-built artifact is limited to the tested Ubuntu 24.04 x86_64
+runtime and recorded system dynamic dependencies (OpenSSL, zlib, C++/glibc
+where linked). Its ELF architecture, dependency set, symbol version requirements,
+absence of native RPATH and SHA are checked. A separate clean Linux runner
+consumes the archive and runs the exact native lifecycle without rebuilding
+TDLib. This is not a universal Linux binary or Windows native distribution.
+
+Each build prints exact shared-library bytes and deterministic gzip-9 size
+before any packaging or consumer failures, explicitly labeled CMake Release
+with no post-build stripping. A deterministic compressed tar archive separately
+records compressed archive bytes and total extracted file bytes including
+licenses/manifest. Compression size is not the uncompressed library size.
+
+The producer uploads only a `-trial` artifact. After the corresponding clean
+consumer succeeds, only a trusted main-branch run retains the same verified
+compressed bytes as `tdlib-native-macos-arm64` or `tdlib-native-linux-x86_64`.
+Do not install trial/PR or untrusted third-party archives. The bounded extractor is designed for exact trusted CI artifacts, not arbitrary hostile tar metadata. Download the non-trial artifact from the
+exact trusted run, then use
+`python3 scripts/native-archive.py --extract /absolute/path/to/archive.tar.gz /new/artifact-dir`
+(the archive's adjacent `.json` digest metadata is required), the extractor also checks complete internal `SHA256SUMS` coverage without reading external paths. Run the OS-specific verifier with
+expected wrapper commit and run ID. For Mac use
+`python3 scripts/verify-macos-artifact.py /new/artifact-dir --expected-wrapper-commit <trusted-sha> --expected-run-id <trusted-run-id>`;
+for Linux use
+`python3 scripts/linux-artifact.py --verify /new/artifact-dir --expected-wrapper-commit <trusted-sha> --expected-run-id <trusted-run-id>`.
+Explicitly load the trusted artifact's absolute `libtdjson.dylib` or
+`libtdjson.so` path. Artifact retention is 30 days; no binary is claimed usable
+unless its clean consumer check passed. Source build remains the fallback.
+
+See [maintainer lifecycle and historical rehearsal](maintenance.md) for the actual trigger, review and release gates.
