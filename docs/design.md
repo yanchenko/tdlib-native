@@ -83,3 +83,30 @@ retires all ordinary outstanding receipts; an already-submitted Close receipt
 can still resolve after the Closed update. A retired/unknown reply is ignored
 without exposing its payload. A failed Close is terminal for the local client:
 callers must not infer rollback or retry automatically.
+
+## Apple Silicon binary artifact and clean consumer
+
+The source-built macOS CI job targets ARM64 with a declared macOS 15.0 deployment
+target and links the runner's OpenSSL static libraries. The packager refuses any
+non-system dynamic dependency, verifies Mach-O architecture and deployment
+target and checks the ad-hoc signature. It records the exact TDLib pin, actual
+compiler/OS/OpenSSL/CMake versions, static archive digests, GitHub wrapper commit/run identity, SHA-256 and size, and includes the official
+TDLib and OpenSSL license text. This is source-pinned with recorded build
+provenance, not a claim of bit-identical rebuilds or a publisher signature.
+
+A separate clean macOS runner downloads the exact workflow artifact, validates
+its checksums/manifest and runs the Rust wrapper's actual pre-parameter
+lifecycle under a network-denying sandbox. It does not fetch TDLib source,
+install native build dependencies, or compile TDLib. The checksum and ad-hoc signature do not authenticate the publisher independently of the trusted GitHub workflow. The check refuses to
+proceed if local network socket bind succeeds. The Linux smoke checks its own
+process network namespace. Neither starts an authenticated account.
+
+The producer uploads only a `-trial` artifact. After the clean consumer job
+succeeds, only a trusted main-branch run retains the same verified bytes as
+`tdlib-native-macos-arm64`. Do not install trial/PR artifacts. From the exact
+trusted GitHub Actions run, download the non-trial artifact, verify it with
+`python3 scripts/verify-macos-artifact.py /absolute/path/to/artifact --expected-wrapper-commit <trusted-sha> --expected-run-id <trusted-run-id>`, and explicitly
+load the trusted artifact's absolute `libtdjson.dylib` path in your application.
+Artifact retention is 30 days; no binary is claimed usable unless its clean
+consumer check passed. Native distribution for Windows or Linux is not yet
+included.

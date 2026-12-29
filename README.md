@@ -27,6 +27,8 @@ trusted absolute library path. The unsafe trust boundary is documented in the
 API. The wrapper verifies reported version/commit, never downloads native
 binaries, and requires one owner-driven receive loop. See [design](docs/design.md)
 and `scripts/native-build.sh` for source-build and release verification details.
-The CI native matrix attempts Linux and macOS; actual isolated lifecycle smoke
-is Linux-only. Windows runs the Rust API and optional loader compile/tests, not
-a claimed Windows native build.
+The CI builds pinned Linux and macOS libraries. For Apple Silicon, a separate
+clean consumer checks the artifact hash and runs the actual offline lifecycle
+without rebuilding TDLib. See [artifact verification](docs/design.md#apple-silicon-binary-artifact-and-clean-consumer).
+Windows runs the Rust API and optional loader compile/tests, not a claimed
+Windows native build.

@@ -21,15 +21,12 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.96.0 --profile minimal
       - run: python scripts/generate.py --check
+      - run: python scripts/test_verify_macos_artifact.py
       - run: cargo +1.96.0 test --locked --all-features
       - run: cargo +1.96.0 package --locked
       - run: cargo +1.96.0 publish --locked --dry-run
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+  native-linux:
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       TDLIB_BUILD_JOBS: '2'
@@ -37,14 +34,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake gperf libssl-dev zlib1g-dev
-      - if: runner.os == 'macOS'
-        run: brew install gperf openssl@3
+      - run: sudo apt-get update && sudo apt-get install -y cmake gperf libssl-dev zlib1g-dev
       - run: bash scripts/native-build.sh
-      # Verify actual modern ABI in an isolated network namespace on Linux.
-      - if: runner.os == 'Linux'
-        shell: bash
+      - shell: bash
         run: |
           rustup toolchain install 1.96.0 --profile minimal
           cargo +1.96.0 test --locked --features native --lib --no-run --message-format=json > test-artifacts.json
@@ -56,3 +48,63 @@ jobs:
           sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups env -i HOME="$scratch" TDLIB_NATIVE_SMOKE_OFFLINE=1 TDLIB_NATIVE_SMOKE_LIBRARY="$native" "$testbin" native::tests::native_version_and_lifecycle --ignored --exact
           cd -
           rmdir "$scratch"
+  native-macos:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      TDLIB_BUILD_JOBS: '2'
+      TDLIB_MACOS_ARM64: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: brew install gperf openssl@3
+      - run: bash scripts/native-build.sh
+      - run: bash scripts/package-macos-artifact.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tdlib-native-macos-arm64-trial
+          path: native-build/macos-artifact/
+          if-no-files-found: error
+          retention-days: 7
+  consumer-macos:
+    needs: native-macos
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: tdlib-native-macos-arm64-trial
+          path: ${{ runner.temp }}/tdlib-artifact
+      - name: Verify source and artifact identity
+        shell: bash
+        run: |
+          test ! -e native-build
+          (cd "$RUNNER_TEMP/tdlib-artifact" && shasum -a 256 -c SHA256SUMS)
+          python3 scripts/verify-macos-artifact.py "$RUNNER_TEMP/tdlib-artifact" --expected-wrapper-commit "$GITHUB_SHA" --expected-run-id "$GITHUB_RUN_ID" --expected-repository "$GITHUB_REPOSITORY"
+      - name: Compile Rust consumer only; no TDLib rebuild
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          cargo +1.96.0 test --locked --features native --lib --no-run --message-format=json > test-artifacts.json
+      - name: Verify actual artifact lifecycle without network
+        shell: bash
+        run: |
+          testbin="$(python3 -c 'import json; print(next(x["executable"] for l in open("test-artifacts.json") if (x:=json.loads(l)).get("executable") and x.get("profile",{}).get("test")))' )"
+          native="$RUNNER_TEMP/tdlib-artifact/libtdjson.dylib"
+          scratch="$(mktemp -d)"
+          cd "$scratch"
+          /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network*)' /usr/bin/env -i HOME="$scratch" TDLIB_NATIVE_SMOKE_OFFLINE=1 TDLIB_NATIVE_SMOKE_LIBRARY="$native" "$testbin" native::tests::native_version_and_lifecycle --ignored --exact
+          cd -
+          rmdir "$scratch"
+          test ! -e native-build
+      - name: Retain verified artifact from trusted main only
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tdlib-native-macos-arm64
+          path: ${{ runner.temp }}/tdlib-artifact/
+          if-no-files-found: error
+          retention-days: 30

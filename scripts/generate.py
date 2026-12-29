@@ -94,7 +94,7 @@ def main():
         raise SystemExit('pinned upstream license mismatch')
     generated=generate(data)
     if a.check:
-        if OUT.read_text()!=generated: raise SystemExit('generated API differs; run scripts/generate.py')
-    else: OUT.write_text(generated)
+        if OUT.read_bytes()!=generated.encode('utf-8'): raise SystemExit('generated API differs; run scripts/generate.py')
+    else: OUT.write_bytes(generated.encode('utf-8'))
     print('schema sha256:',hashlib.sha256(data).hexdigest())
 if __name__=='__main__': main()

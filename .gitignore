@@ -2,3 +2,4 @@
 /native-build/
 /test-artifacts.json
 /.cargo-local/
+/scripts/__pycache__/

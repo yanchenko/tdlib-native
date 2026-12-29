@@ -1,0 +1,5 @@
+# Reproducible generated UTF-8 sources and exact official byte-level pins.
+* text=auto eol=lf
+schema/td_api.tl -text
+schema/LICENSE_1_0.txt -text
+src/api.rs text eol=lf

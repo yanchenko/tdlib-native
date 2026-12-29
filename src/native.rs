@@ -488,24 +488,26 @@ mod tests {
             functions::{Close, GetAuthorizationState},
             types::Ok as TdOk,
         };
-        assert!(
-            cfg!(target_os = "linux"),
-            "smoke requires Linux network namespace"
-        );
         assert_eq!(
             std::env::var("TDLIB_NATIVE_SMOKE_OFFLINE").as_deref(),
             Ok("1")
         );
-        let mut net = std::fs::read_dir("/sys/class/net")
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect::<Vec<_>>();
-        net.sort();
-        assert_eq!(
-            net,
-            vec![std::ffi::OsString::from("lo")],
-            "external networking interface present"
-        );
+        if cfg!(target_os = "linux") {
+            let interfaces = std::fs::read_to_string("/proc/self/net/dev").unwrap();
+            let net: Vec<_> = interfaces
+                .lines()
+                .filter_map(|line| line.split_once(':').map(|(name, _)| name.trim()))
+                .collect();
+            assert_eq!(net, vec!["lo"], "external networking interface present");
+        } else if cfg!(target_os = "macos") {
+            let result = std::net::TcpListener::bind(("127.0.0.1", 0));
+            assert!(
+                matches!(result,Err(ref e) if e.kind()==std::io::ErrorKind::PermissionDenied),
+                "native smoke must run under a network-denying macOS sandbox"
+            );
+        } else {
+            panic!("no verified offline smoke isolation for this platform");
+        }
         let path = std::env::var_os("TDLIB_NATIVE_SMOKE_LIBRARY")
             .expect("explicit trusted library required");
         let mut native = unsafe { Native::load(Path::new(&path)) }.unwrap();
