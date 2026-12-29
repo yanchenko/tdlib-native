@@ -1,0 +1,58 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.96.0 --profile minimal
+      - run: python scripts/generate.py --check
+      - run: cargo +1.96.0 test --locked --all-features
+      - run: cargo +1.96.0 package --locked
+      - run: cargo +1.96.0 publish --locked --dry-run
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      TDLIB_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake gperf libssl-dev zlib1g-dev
+      - if: runner.os == 'macOS'
+        run: brew install gperf openssl@3
+      - run: bash scripts/native-build.sh
+      # Verify actual modern ABI in an isolated network namespace on Linux.
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          cargo +1.96.0 test --locked --features native --lib --no-run --message-format=json > test-artifacts.json
+          testbin="$(python3 -c 'import json; print(next(x["executable"] for l in open("test-artifacts.json") if (x:=json.loads(l)).get("executable") and x.get("profile",{}).get("test")))' )"
+          native="$(find "$PWD/native-build/build" -type f -name 'libtdjson.so*' | head -n1)"
+          test -n "$native"
+          scratch="$(mktemp -d)"
+          cd "$scratch"
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups env -i HOME="$scratch" TDLIB_NATIVE_SMOKE_OFFLINE=1 TDLIB_NATIVE_SMOKE_LIBRARY="$native" "$testbin" native::tests::native_version_and_lifecycle --ignored --exact
+          cd -
+          rmdir "$scratch"

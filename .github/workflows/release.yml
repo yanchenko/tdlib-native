@@ -1,0 +1,51 @@
+name: Release (trusted publishing)
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a reviewed crate after verification (requires configured crates.io trusted publisher)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.96.0 --profile minimal
+      - run: python3 scripts/generate.py --check
+      - run: cargo +1.96.0 test --locked --all-features
+      - run: cargo +1.96.0 publish --locked --dry-run
+      - if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          success="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq '.[0].databaseId // empty')"
+          test -n "$success" || { echo "Exact-head full CI, including native smoke, must succeed before publishing"; exit 1; }
+  publish:
+    needs: verify
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.96.0 --profile minimal
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
+        id: auth
+      - run: cargo +1.96.0 publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

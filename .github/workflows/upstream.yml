@@ -1,0 +1,111 @@
+name: Upstream TDLib watch
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tdlib-upstream-watch
+  cancel-in-progress: false
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.upstream.outputs.changed }}
+      version: ${{ steps.upstream.outputs.version }}
+      commit: ${{ steps.upstream.outputs.commit }}
+      schema_sha256: ${{ steps.upstream.outputs.schema_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: upstream
+        run: python3 scripts/upstream.py
+  candidate:
+    needs: discover
+    if: needs.discover.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+      VERSION: ${{ needs.discover.outputs.version }}
+      REVISION: ${{ needs.discover.outputs.commit }}
+      SCHEMA_SHA: ${{ needs.discover.outputs.schema_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.96.0 --profile minimal
+      - run: |
+          python3 scripts/upstream.py --prepare "$VERSION" "$REVISION" "$SCHEMA_SHA"
+          python3 scripts/generate.py
+          python3 scripts/generate.py --check
+          git diff --stat
+          cargo +1.96.0 test --locked --all-features
+          cargo +1.96.0 publish --locked --dry-run --allow-dirty
+          git diff --check
+          git diff --binary > "$RUNNER_TEMP/candidate.patch"
+          test -s "$RUNNER_TEMP/candidate.patch"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-patch
+          path: ${{ runner.temp }}/candidate.patch
+          retention-days: 7
+  open-pr:
+    needs: [discover, candidate]
+    if: needs.candidate.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.discover.outputs.version }}
+      REVISION: ${{ needs.discover.outputs.commit }}
+      SCHEMA_SHA: ${{ needs.discover.outputs.schema_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-patch
+          path: ${{ runner.temp }}/candidate
+      - run: |
+          branch="automation/tdlib-$VERSION-${REVISION:0:12}"
+          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state all --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then echo "Candidate PR already exists: $existing"; exit 0; fi
+          git apply --check "$RUNNER_TEMP/candidate/candidate.patch"
+          git apply --index "$RUNNER_TEMP/candidate/candidate.patch"
+          # No generated source is executed with write permissions.
+          while IFS= read -r path; do
+            case "$path" in
+              Cargo.toml|Cargo.lock|schema/pin.json|schema/td_api.tl|src/api.rs|src/lib.rs) ;;
+              *) echo "Unexpected candidate file: $path" >&2; exit 1 ;;
+            esac
+          done < <(git diff --cached --name-only)
+          git diff --cached --check
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update official TDLib pin to $VERSION (${REVISION:0:12})"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "Update TDLib to $VERSION" --body "Official master commit: $REVISION. Schema SHA-256: $SCHEMA_SHA. Deterministic generation, offline API tests and cargo publish dry-run passed in this workflow. Native platform build and maintainer review still required; no release published."
+  report-failure:
+    needs: [discover, candidate, open-pr]
+    if: always() && github.ref == 'refs/heads/main' && (needs.discover.result == 'failure' || needs.candidate.result == 'failure' || needs.open-pr.result == 'failure')
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="TDLib upstream automation needs attention"
+          found="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json title --jq '.[] | select(.title == "TDLib upstream automation needs attention") | .title')"
+          if [ -z "$found" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "The upstream discovery, candidate validation or PR publication failed. Review workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. No automatic publication."
+          fi

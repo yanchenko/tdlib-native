@@ -1,0 +1,19 @@
+[package]
+name = "tdlib-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Typed Rust API and explicit modern JSON ABI for official TDLib"
+license = "(MIT OR Apache-2.0) AND BSL-1.0"
+repository = "https://github.com/yanchenko/tdlib-native"
+readme = "README.md"
+keywords = ["telegram", "tdlib", "ffi"]
+categories = ["api-bindings"]
+[features]
+default = []
+native = ["dep:libloading"]
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+base64 = "0.22"
+libloading = { version = "0.8", optional = true }
