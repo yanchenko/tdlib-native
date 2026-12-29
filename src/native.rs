@@ -574,3 +574,6 @@ mod tests {
         assert!(unsafe { copy_json(std::ptr::null()) }.unwrap().is_none());
     }
 }
+
+#[cfg(test)]
+mod projection_tests;
