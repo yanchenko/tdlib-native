@@ -5369,7 +5369,7 @@ pub mod types {
             translation: Vec<Option<Box<super::types::DatedFile>>>,
             files: Vec<Option<Box<super::types::DatedFile>>>,
             value: String,
-            hash: String,
+            hash: crate::Bytes,
         },
     }
     #[derive(Clone, Serialize, Deserialize)]
@@ -5615,6 +5615,15 @@ pub mod types {
         FormattedText {
             text: String,
             entities: Vec<Option<Box<super::types::TextEntity>>>,
+        },
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
+    pub enum FormattedTexts {
+        #[doc = "@description Contains a list of formatted texts @texts List of formatted texts"]
+        #[serde(rename = "formattedTexts")]
+        FormattedTexts {
+            texts: Vec<Option<Box<super::types::FormattedText>>>,
         },
     }
     #[derive(Clone, Serialize, Deserialize)]
@@ -11540,6 +11549,16 @@ pub mod types {
     }
     #[derive(Clone, Serialize, Deserialize)]
     #[serde(tag = "@type")]
+    pub enum MessageFullId {
+        #[doc = "@description Contains identifiers of a message and the chat to which the message belongs @chat_id Chat identifier @message_id Message identifier"]
+        #[serde(rename = "messageFullId")]
+        MessageFullId {
+            chat_id: crate::Int53,
+            message_id: crate::Int53,
+        },
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
     pub enum MessageImportInfo {
         #[doc = "@description Contains information about a message created with importMessages"]
         #[doc = "@sender_name Name of the original sender"]
@@ -12240,9 +12259,6 @@ pub mod types {
         NewsfeedActionOpenMedia {
             file_type: Option<Box<super::types::FileType>>,
         },
-        #[doc = "@description The chat was hidden in the newsfeed"]
-        #[serde(rename = "newsfeedActionHideChat")]
-        NewsfeedActionHideChat,
         #[doc = "@description The chat was opened from the newsfeed"]
         #[serde(rename = "newsfeedActionOpenChat")]
         NewsfeedActionOpenChat,
@@ -12252,6 +12268,32 @@ pub mod types {
         #[doc = "@description An Instant View of a link from the message was opened"]
         #[serde(rename = "newsfeedActionOpenInstantView")]
         NewsfeedActionOpenInstantView,
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
+    pub enum NewsfeedHiddenChat {
+        #[doc = "@description Describes a channel chat hidden from the recommended newsfeed"]
+        #[doc = "@chat_id Chat identifier of the channel"]
+        #[doc = "@hide_date Point in time (Unix timestamp) when the chat was hidden"]
+        #[serde(rename = "newsfeedHiddenChat")]
+        NewsfeedHiddenChat {
+            chat_id: crate::Int53,
+            hide_date: i32,
+        },
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
+    pub enum NewsfeedHiddenChats {
+        #[doc = "@description Contains a list of channel chats hidden from the recommended newsfeed"]
+        #[doc = "@total_count Approximate total number of chats found"]
+        #[doc = "@chats List of the hidden chats"]
+        #[doc = "@next_offset The offset for the next request. If empty, then there are no more results"]
+        #[serde(rename = "newsfeedHiddenChats")]
+        NewsfeedHiddenChats {
+            total_count: i32,
+            chats: Vec<Option<Box<super::types::NewsfeedHiddenChat>>>,
+            next_offset: String,
+        },
     }
     #[derive(Clone, Serialize, Deserialize)]
     #[serde(tag = "@type")]
@@ -12341,6 +12383,28 @@ pub mod types {
         NewsfeedRecommendations {
             recommendation_id: crate::Int64,
             items: Vec<Option<Box<super::types::NewsfeedItem>>>,
+        },
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
+    pub enum NewsfeedSettings {
+        #[doc = "@description Contains settings of the newsfeed"]
+        #[doc = "@exclude_archived_chats True, if messages from archived channels aren't included in the newsfeed returned by getNewsfeed"]
+        #[doc = "@chat_folder_ids Identifiers of chat folders, messages from channels of which are included in the newsfeed returned by getNewsfeed;"]
+        #[doc = "-if empty, then messages from all joined channels are included. Messages from channels hidden from chat lists are always included"]
+        #[doc = "@is_recommended_newsfeed_selected True, if the recommended newsfeed was selected by the user last time; otherwise, the newsfeed returned by getNewsfeed was selected"]
+        #[doc = "@use_expanded_view True, if messages in the newsfeed must be shown in an expanded view with larger media"]
+        #[doc = "@recommended_newsfeed_translation_language_code Language code of the language to which messages in the recommended newsfeed must be automatically translated;"]
+        #[doc = "-empty if the messages must not be translated automatically"]
+        #[doc = "@recommended_newsfeed_do_not_translate_language_codes Language codes of languages, messages in which must not be translated automatically in the recommended newsfeed"]
+        #[serde(rename = "newsfeedSettings")]
+        NewsfeedSettings {
+            exclude_archived_chats: bool,
+            chat_folder_ids: Vec<i32>,
+            is_recommended_newsfeed_selected: bool,
+            use_expanded_view: bool,
+            recommended_newsfeed_translation_language_code: String,
+            recommended_newsfeed_do_not_translate_language_codes: Vec<String>,
         },
     }
     #[derive(Clone, Serialize, Deserialize)]
@@ -16307,6 +16371,108 @@ pub mod types {
     }
     #[derive(Clone, Serialize, Deserialize)]
     #[serde(tag = "@type")]
+    pub enum SimBindingDiagnosticEvent {
+        #[doc = "@description Describes a diagnostic event for SIM card binding"]
+        #[doc = "@id Unique identifier of the event; exactly 16 lowercase hexadecimal characters. The identifier must be kept the same when the event is sent again"]
+        #[doc = "@correlation_id Identifier of a group of related events in the same format as the identifier of the event; pass an empty string if none"]
+        #[doc = "@trigger Reason for the event; one of \"foreground\", \"resume\", \"subscription_changed\", \"background\", \"bind\", \"recovery\", \"login\", \"logout\""]
+        #[doc = "@network_type Type of the network used by the device; one of \"wifi\", \"cellular\", \"offline\", \"other\""]
+        #[doc = "@date Point in time (Unix timestamp) when the event happened according to the device clock"]
+        #[doc = "@subscriptions Current subscriptions of SIM cards in the device; up to 8. Pass an empty list if unknown"]
+        #[doc = "@active_subscription_count Number of active subscriptions of SIM cards in the device; 0-8; pass -1 if unknown. Must be non-negative if subscriptions are unknown"]
+        #[doc = "@background_duration The duration of the application being in the background, in seconds; 0-31536000; pass -1 if unknown"]
+        #[doc = "@check_duration The duration of the check of the SIM card in the device, in milliseconds; 0-3600000; pass -1 if unknown"]
+        #[doc = "@reason Result of the check of the SIM card; one of \"bound_ready\", \"bound_missing\", \"different_subscription\", \"no_subscription\", \"permission_missing\","]
+        #[doc = "-\"cached_server_state\", \"api_error\", \"other\"; pass an empty string if unknown"]
+        #[doc = "@interface_event Event in the application interface; one of \"main_shown\", \"verify_shown\", \"cleared_auto\", \"cleared_tap\", \"stuck\"; pass an empty string if unknown"]
+        #[doc = "@local_bound_subscription_id Identifier of the subscription of the SIM card bound to the session as known to the application; 0 if unknown"]
+        #[doc = "@code_entry_type Type of entering of the code for SIM card binding; one of \"auto\", \"manual\", \"none\"; pass an empty string if unknown"]
+        #[doc = "@sms_retriever_result Result of SMS Retriever API usage; one of \"received\", \"timeout\", \"not_started\", \"error\"; pass an empty string if unknown"]
+        #[doc = "@sms_retriever_error Status of an SMS Retriever API error; up to 32 characters; pass an empty string if unknown"]
+        #[doc = "@cached_state_age Age of the state of SIM card binding cached by the application, in seconds; 0-31536000; pass -1 if unknown"]
+        #[doc = "@last_server_outcome Result of the last request to the server; one of \"ok\", \"restricted\", or \"error:<CODE>\"; up to 40 characters; pass an empty string if unknown"]
+        #[doc = "@is_sim_present True, if the SIM card was present in the device according to the check"]
+        #[doc = "@is_sim_changed True, if the SIM card was changed according to the check"]
+        #[doc = "@sim_info Information about the SIM card in the device; pass null if unknown. The field ios_token must be empty"]
+        #[serde(rename = "simBindingDiagnosticEvent")]
+        SimBindingDiagnosticEvent {
+            id: String,
+            correlation_id: String,
+            trigger: String,
+            network_type: String,
+            date: i32,
+            subscriptions: Vec<Option<Box<super::types::SimBindingDiagnosticSubscription>>>,
+            active_subscription_count: i32,
+            background_duration: i32,
+            check_duration: i32,
+            reason: String,
+            interface_event: String,
+            local_bound_subscription_id: i32,
+            code_entry_type: String,
+            sms_retriever_result: String,
+            sms_retriever_error: String,
+            cached_state_age: i32,
+            last_server_outcome: String,
+            is_sim_present: bool,
+            is_sim_changed: bool,
+            sim_info: Option<Box<super::types::SimInfo>>,
+        },
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
+    pub enum SimBindingDiagnosticSubscription {
+        #[doc = "@description Describes a subscription of a SIM card in the device for a diagnostic event"]
+        #[doc = "@subscription_id Identifier of the subscription"]
+        #[doc = "@slot_index 0-based index of the SIM card slot; 0-7; pass -1 if unknown"]
+        #[doc = "@sim_state State of the SIM card as returned by the system API; pass -1 if unknown"]
+        #[doc = "@home_mobile_network_code Mobile country code and mobile network code of the home network of the SIM card; 5-6 digits; pass an empty string if unknown"]
+        #[serde(rename = "simBindingDiagnosticSubscription")]
+        SimBindingDiagnosticSubscription {
+            subscription_id: i32,
+            slot_index: i32,
+            sim_state: i32,
+            home_mobile_network_code: String,
+        },
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
+    pub enum SimBindingState {
+        #[doc = "@description Describes the state of binding of the SIM card with the phone number of the account to a session"]
+        #[doc = "@is_required True, if binding of the SIM card is required for the account. If false, then the interface for SIM card binding must not be shown"]
+        #[doc = "@is_bound True, if the SIM card is bound to a session of the account"]
+        #[doc = "@is_current_session_primary True, if the SIM card is bound to the current session. Other sessions of the account follow the state of the primary session"]
+        #[doc = "@is_weak True, if the bound SIM card couldn't be identified unambiguously or was bound using a weak proof"]
+        #[doc = "@expiration_date Point in time (Unix timestamp) until which the current verification of the SIM card is valid; 0 if unknown"]
+        #[doc = "@is_restricted True, if the session can't be used until the SIM card is verified in the primary session. Most requests will be postponed until the restriction is lifted."]
+        #[doc = "-The app must show a screen asking to verify the SIM card on the primary device"]
+        #[serde(rename = "simBindingState")]
+        SimBindingState {
+            is_required: bool,
+            is_bound: bool,
+            is_current_session_primary: bool,
+            is_weak: bool,
+            expiration_date: i32,
+            is_restricted: bool,
+        },
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
+    pub enum SimInfo {
+        #[doc = "@description Contains information about the SIM card in the device"]
+        #[doc = "@subscription_id Identifier of the subscription of the SIM card on Android; 0 if unknown. The identifier changes when the SIM card is replaced"]
+        #[doc = "@is_ambiguous True, if the subscription of the SIM card couldn't be identified unambiguously, for example, because there are multiple SIM cards in the device"]
+        #[doc = "@carrier Name of the carrier of the SIM card; may be empty if unknown"]
+        #[doc = "@ios_token Token received from the system API for verification of the SIM card on iOS; may be empty if unknown"]
+        #[serde(rename = "simInfo")]
+        SimInfo {
+            subscription_id: i32,
+            is_ambiguous: bool,
+            carrier: String,
+            ios_token: String,
+        },
+    }
+    #[derive(Clone, Serialize, Deserialize)]
+    #[serde(tag = "@type")]
     pub enum SpeechRecognitionLanguages {
         #[doc = "@description Contains a list of probable languages of speech @language_codes IETF language tags of the languages in descending order of their probability; for example, \"en-US\""]
         #[serde(rename = "speechRecognitionLanguages")]
@@ -16335,11 +16501,13 @@ pub mod types {
         #[doc = "@models The list of models for speech recognition"]
         #[doc = "@language_detection_model The file with the model for speech language detection; may be null if none"]
         #[doc = "@voice_activity_detection_model The file with the model for voice activity detection; may be null if none"]
+        #[doc = "@paragraph_splitting_model The file with the model for splitting of recognized text into paragraphs; may be null if none"]
         #[serde(rename = "speechRecognitionModels")]
         SpeechRecognitionModels {
             models: Vec<Option<Box<super::types::SpeechRecognitionModel>>>,
             language_detection_model: Option<Box<super::types::Document>>,
             voice_activity_detection_model: Option<Box<super::types::Document>>,
+            paragraph_splitting_model: Option<Box<super::types::Document>>,
         },
     }
     #[derive(Clone, Serialize, Deserialize)]
@@ -16734,7 +16902,7 @@ pub mod types {
         StarTransactionTypeBotPaidMediaSale {
             user_id: crate::Int53,
             media: Vec<Option<Box<super::types::PaidMedia>>>,
-            payload: String,
+            payload: crate::Bytes,
             affiliate: Option<Box<super::types::AffiliateInfo>>,
         },
         #[doc = "@description The transaction is a purchase of paid media from a channel by the current user; relevant for regular users only"]
@@ -19275,6 +19443,9 @@ pub mod types {
         #[doc = "@available_amount The part of staked_amount that can be withdrawn immediately, in the smallest units of TON Grams"]
         #[doc = "@pending_amount The amount that will be automatically received after the end of the current staking round, in the smallest units of TON Grams"]
         #[doc = "@round_close_date Point in time (Unix timestamp) when the current staking round ends"]
+        #[doc = "@expected_daily_profit_amount Expected profit from the current staking position in a day at the current rate, in the smallest units of TON Grams; -1 if unknown"]
+        #[doc = "@expected_monthly_profit_amount Expected profit from the current staking position in 30 days at the current rate, in the smallest units of TON Grams; -1 if unknown"]
+        #[doc = "@total_profit_amount Total profit received from staking for all time, including the current position and the pending amount, in the smallest units of TON Grams; -1 if unknown"]
         #[serde(rename = "tonWalletStakingInfo")]
         TonWalletStakingInfo {
             is_halted: bool,
@@ -19284,6 +19455,9 @@ pub mod types {
             available_amount: crate::Int64,
             pending_amount: crate::Int64,
             round_close_date: i32,
+            expected_daily_profit_amount: crate::Int64,
+            expected_monthly_profit_amount: crate::Int64,
+            total_profit_amount: crate::Int64,
         },
     }
     #[derive(Clone, Serialize, Deserialize)]
@@ -20113,13 +20287,15 @@ pub mod types {
             main_chat_list_position: i32,
             are_tags_enabled: bool,
         },
-        #[doc = "@description The position of the last read message in the newsfeed has changed"]
-        #[doc = "@chat_folder_id Identifier of the chat folder to which the newsfeed belongs; 0 for the newsfeed of all joined channels"]
-        #[doc = "@read_position The new position of the last read message"]
+        #[doc = "@description The position of the last read message in the newsfeed has changed @read_position The new position of the last read message"]
         #[serde(rename = "updateNewsfeedReadPosition")]
         UpdateNewsfeedReadPosition {
-            chat_folder_id: i32,
             read_position: Option<Box<super::types::NewsfeedPosition>>,
+        },
+        #[doc = "@description Settings of the newsfeed have changed @settings The new settings"]
+        #[serde(rename = "updateNewsfeedSettings")]
+        UpdateNewsfeedSettings {
+            settings: Option<Box<super::types::NewsfeedSettings>>,
         },
         #[doc = "@description The number of online group members has changed. This update with a non-zero number of online group members is sent only for currently opened chats."]
         #[doc = "-There is no guarantee that it is sent just after the number of online users has changed"]
@@ -20837,6 +21013,11 @@ pub mod types {
             session: Option<Box<super::types::UnconfirmedSession>>,
             unconfirmed_session_count: i32,
         },
+        #[doc = "@description The state of binding of the SIM card to a session has changed @state The new state"]
+        #[serde(rename = "updateSimBindingState")]
+        UpdateSimBindingState {
+            state: Option<Box<super::types::SimBindingState>>,
+        },
         #[doc = "@description The list of bots added to the attachment or side menu has changed @bots The new list of bots. The bots must not be shown on the scheduled messages screen"]
         #[serde(rename = "updateAttachmentMenuBots")]
         UpdateAttachmentMenuBots {
@@ -21224,7 +21405,7 @@ pub mod types {
         UpdateNewShippingQuery {
             id: crate::Int64,
             sender_user_id: crate::Int53,
-            invoice_payload: String,
+            invoice_payload: crate::Bytes,
             shipping_address: Option<Box<super::types::Address>>,
         },
         #[doc = "@description A new incoming pre-checkout query; for bots only. Contains full information about a checkout"]
@@ -21857,7 +22038,7 @@ pub mod types {
         #[doc = "-If non-null and personal_photo is null, then it is the same photo as in user.profile_photo and chat.photo"]
         #[doc = "@public_photo User profile photo visible if the main photo is hidden by privacy settings; may be null. If null and user.profile_photo is null, then the photo is empty; otherwise, it is unknown."]
         #[doc = "-If non-null and both photo and personal_photo are null, then it is the same photo as in user.profile_photo and chat.photo. This photo isn't returned in the list of user photos"]
-        #[doc = "@community_id Identifier of the community to which the chat with the bot was added; for bots only"]
+        #[doc = "@community_id Identifier of the community to which the bot was added; 0 if none"]
         #[doc = "@block_list Block list to which the user is added; may be null if none"]
         #[doc = "@can_be_called True, if the user can be called"]
         #[doc = "@supports_video_calls True, if a video call can be created with the user"]
@@ -24583,10 +24764,9 @@ pub mod functions {
         type Response = super::types::Messages;
         const METHOD: &'static str = "getChatHistory";
     }
-    #[doc = "@description Returns messages from the newsfeed in reverse chronological order. The newsfeed contains messages from all channels joined by the current user,"]
-    #[doc = "-including the channels hidden from chat lists, or only from the channels in a chat folder."]
+    #[doc = "@description Returns messages from the newsfeed in reverse chronological order. The newsfeed contains messages from the channels chosen in newsfeedSettings,"]
+    #[doc = "-including the channels hidden from chat lists."]
     #[doc = "-Can be used only if getOption(\"is_newsfeed_available\"). If getOption(\"need_premium_for_newsfeed\"), then the method can be used only by Telegram Premium users"]
-    #[doc = "@chat_folder_id Identifier of the chat folder from whose channels messages must be returned; pass 0 to get messages from all joined channels"]
     #[doc = "@from_position Position of the message starting from which messages must be returned; pass null to get results from the newest message. Ignored if from_read_position is true"]
     #[doc = "@from_read_position Pass true to get results starting from the position of the last read message"]
     #[doc = "@offset Specify 0 to get results from exactly the specified position or a negative number from -99 to -1 to get additionally -offset newer messages"]
@@ -24595,7 +24775,6 @@ pub mod functions {
     #[derive(Clone, Serialize)]
     #[serde(tag = "@type", rename = "getNewsfeed")]
     pub struct GetNewsfeed {
-        pub chat_folder_id: i32,
         pub from_position: Option<Box<super::types::NewsfeedPosition>>,
         pub from_read_position: bool,
         pub offset: i32,
@@ -24606,13 +24785,10 @@ pub mod functions {
         type Response = super::types::Messages;
         const METHOD: &'static str = "getNewsfeed";
     }
-    #[doc = "@description Marks messages in the newsfeed as read up to the specified position"]
-    #[doc = "@chat_folder_id Identifier of the chat folder whose newsfeed is read; pass 0 to read the newsfeed of all joined channels"]
-    #[doc = "@position Position of the last read message in the newsfeed"]
+    #[doc = "@description Marks messages in the newsfeed as read up to the specified position @position Position of the last read message in the newsfeed"]
     #[derive(Clone, Serialize)]
     #[serde(tag = "@type", rename = "readNewsfeed")]
     pub struct ReadNewsfeed {
-        pub chat_folder_id: i32,
         pub position: Option<Box<super::types::NewsfeedPosition>>,
     }
     impl crate::sealed::Sealed for ReadNewsfeed {}
@@ -24672,6 +24848,104 @@ pub mod functions {
         type Response = super::types::Ok;
         const METHOD: &'static str = "setNewsfeedInterestCategories";
     }
+    #[doc = "@description Changes the channels, messages from which are returned by getNewsfeed"]
+    #[doc = "@exclude_archived_chats Pass true to exclude messages from archived channels"]
+    #[doc = "@chat_folder_ids Identifiers of chat folders, messages from channels of which must be returned; pass an empty list to return messages from all joined channels"]
+    #[derive(Clone, Serialize)]
+    #[serde(tag = "@type", rename = "setNewsfeedSources")]
+    pub struct SetNewsfeedSources {
+        pub exclude_archived_chats: bool,
+        pub chat_folder_ids: Vec<i32>,
+    }
+    impl crate::sealed::Sealed for SetNewsfeedSources {}
+    impl crate::Request for SetNewsfeedSources {
+        type Response = super::types::Ok;
+        const METHOD: &'static str = "setNewsfeedSources";
+    }
+    #[doc = "@description Changes the newsfeed tab selected by the user. Must be called only if the user explicitly selected the tab"]
+    #[doc = "@is_selected Pass true if the recommended newsfeed was selected; pass false if the newsfeed returned by getNewsfeed was selected"]
+    #[derive(Clone, Serialize)]
+    #[serde(tag = "@type", rename = "setNewsfeedRecommendedTabSelected")]
+    pub struct SetNewsfeedRecommendedTabSelected {
+        pub is_selected: bool,
+    }
+    impl crate::sealed::Sealed for SetNewsfeedRecommendedTabSelected {}
+    impl crate::Request for SetNewsfeedRecommendedTabSelected {
+        type Response = super::types::Ok;
+        const METHOD: &'static str = "setNewsfeedRecommendedTabSelected";
+    }
+    #[doc = "@description Changes whether messages in the newsfeed are shown in an expanded view with larger media"]
+    #[doc = "@use_expanded_view Pass true to show messages in the expanded view"]
+    #[derive(Clone, Serialize)]
+    #[serde(tag = "@type", rename = "setNewsfeedExpandedView")]
+    pub struct SetNewsfeedExpandedView {
+        pub use_expanded_view: bool,
+    }
+    impl crate::sealed::Sealed for SetNewsfeedExpandedView {}
+    impl crate::Request for SetNewsfeedExpandedView {
+        type Response = super::types::Ok;
+        const METHOD: &'static str = "setNewsfeedExpandedView";
+    }
+    #[doc = "@description Changes settings of automatic translation of messages in the recommended newsfeed"]
+    #[doc = "@language_code Language code of the language to which messages must be translated automatically; pass an empty string to disable automatic translation"]
+    #[doc = "@do_not_translate_language_codes Language codes of languages, messages in which must not be translated automatically; replaces the previous list"]
+    #[derive(Clone, Serialize)]
+    #[serde(tag = "@type", rename = "setRecommendedNewsfeedTranslationSettings")]
+    pub struct SetRecommendedNewsfeedTranslationSettings {
+        pub language_code: String,
+        pub do_not_translate_language_codes: Vec<String>,
+    }
+    impl crate::sealed::Sealed for SetRecommendedNewsfeedTranslationSettings {}
+    impl crate::Request for SetRecommendedNewsfeedTranslationSettings {
+        type Response = super::types::Ok;
+        const METHOD: &'static str = "setRecommendedNewsfeedTranslationSettings";
+    }
+    #[doc = "@description Returns the list of channel chats hidden from the recommended newsfeed in reverse chronological order of their hiding"]
+    #[doc = "@query Query to search for in titles and usernames of the chats; pass an empty string to return all hidden chats"]
+    #[doc = "@offset Offset of the first entry to return as received from the previous request; use empty string to get the first chunk of results"]
+    #[doc = "@limit The maximum number of chats to be returned; up to 100"]
+    #[derive(Clone, Serialize)]
+    #[serde(tag = "@type", rename = "getNewsfeedHiddenChats")]
+    pub struct GetNewsfeedHiddenChats {
+        pub query: String,
+        pub offset: String,
+        pub limit: i32,
+    }
+    impl crate::sealed::Sealed for GetNewsfeedHiddenChats {}
+    impl crate::Request for GetNewsfeedHiddenChats {
+        type Response = super::types::NewsfeedHiddenChats;
+        const METHOD: &'static str = "getNewsfeedHiddenChats";
+    }
+    #[doc = "@description Changes whether a channel chat is hidden from the recommended newsfeed, including search results. The newsfeed returned by getNewsfeed isn't affected"]
+    #[doc = "@chat_id Chat identifier of the channel"]
+    #[doc = "@is_hidden Pass true to hide the chat; pass false to unhide the chat. Messages from an unhidden chat may not appear in the recommended newsfeed immediately."]
+    #[doc = "-There can be up to 1000 hidden chats"]
+    #[derive(Clone, Serialize)]
+    #[serde(tag = "@type", rename = "setNewsfeedChatIsHidden")]
+    pub struct SetNewsfeedChatIsHidden {
+        pub chat_id: crate::Int53,
+        pub is_hidden: bool,
+    }
+    impl crate::sealed::Sealed for SetNewsfeedChatIsHidden {}
+    impl crate::Request for SetNewsfeedChatIsHidden {
+        type Response = super::types::Ok;
+        const METHOD: &'static str = "setNewsfeedChatIsHidden";
+    }
+    #[doc = "@description Extracts texts or captions of the given messages from channel chats and translates them to the given language. Returns translated texts in the same order;"]
+    #[doc = "-an empty text is returned for unavailable messages and messages without text. Use the method to translate messages from the recommended newsfeed"]
+    #[doc = "@message_full_ids Identifiers of the messages to translate; up to 20 messages with up to 32000 characters in total. The messages can belong to different chats"]
+    #[doc = "@to_language_code Language code of the language to which the messages are translated. See translateText.to_language_code for the list of supported values"]
+    #[derive(Clone, Serialize)]
+    #[serde(tag = "@type", rename = "translateNewsfeedMessages")]
+    pub struct TranslateNewsfeedMessages {
+        pub message_full_ids: Vec<Option<Box<super::types::MessageFullId>>>,
+        pub to_language_code: String,
+    }
+    impl crate::sealed::Sealed for TranslateNewsfeedMessages {}
+    impl crate::Request for TranslateNewsfeedMessages {
+        type Response = super::types::FormattedTexts;
+        const METHOD: &'static str = "translateNewsfeedMessages";
+    }
     #[doc = "@description Informs the server whether a recommended message from the newsfeed is interesting to the current user. The information is used to improve recommendations"]
     #[doc = "@chat_id Identifier of the channel chat that sent the message"]
     #[doc = "@message_id Identifier of the message"]
@@ -24690,7 +24964,7 @@ pub mod functions {
     }
     #[doc = "@description Informs TDLib about an action with a message or a chat from the newsfeed that can't be observed by the server"]
     #[doc = "@chat_id Identifier of the channel chat"]
-    #[doc = "@message_id Identifier of the message; pass 0 for newsfeedActionHideChat and newsfeedActionOpenChat if the action isn't related to a message"]
+    #[doc = "@message_id Identifier of the message; pass 0 for newsfeedActionOpenChat if the action isn't related to a message"]
     #[doc = "@action The action"]
     #[doc = "@duration_ms Duration of the action, in milliseconds; for example, the time before returning to the app after a link was opened or the duration of media viewing; 0 if unknown"]
     #[doc = "@source Source of the action; pass null if unknown"]
@@ -25694,7 +25968,7 @@ pub mod functions {
         const METHOD: &'static str = "composeRichMessageWithAi";
     }
     #[doc = "@description Creates a new rich message using an AI model. May return an error with a message \"AICOMPOSE_FLOOD_PREMIUM\" if Telegram Premium is required to send further requests"]
-    #[doc = "@prompt Prompt that will be used to create the message; 0-getOption(\"text_composition_style_prompt_length_max\") characters"]
+    #[doc = "@prompt Prompt that will be used to create the message; 1-getOption(\"text_composition_style_prompt_length_max\") characters"]
     #[doc = "@language_code Pass a language code in which the text will be created"]
     #[doc = "@add_emojis Pass true to add emoji to the text"]
     #[derive(Clone, Serialize)]
@@ -25816,8 +26090,9 @@ pub mod functions {
         const METHOD: &'static str = "getSpeechRecognitionLanguages";
     }
     #[doc = "@description Returns the newest models for on-device speech recognition supported by the given version of the speech recognition library,"]
-    #[doc = "-including models for speech language and voice activity detection. If the request fails or no models are returned, then built-in models or recognizeSpeech"]
-    #[doc = "-must be used instead. The method is supposed to be called after an application update, before the first on-device speech recognition, and from application settings."]
+    #[doc = "-including models for speech language and voice activity detection and for splitting of recognized text into paragraphs."]
+    #[doc = "-If the request fails or no models are returned, then built-in models or recognizeSpeech must be used instead."]
+    #[doc = "-The method is supposed to be called after an application update, before the first on-device speech recognition, and from application settings."]
     #[doc = "-On-device speech recognition can be used only if getOption(\"can_recognize_speech\") is true"]
     #[doc = "@version Version of the speech recognition library built into the application; must be positive"]
     #[derive(Clone, Serialize)]
@@ -33841,6 +34116,18 @@ pub mod functions {
         type Response = super::types::Ok;
         const METHOD: &'static str = "checkPhoneNumberCode";
     }
+    #[doc = "@description Reports diagnostic events for SIM card binding; for official mobile applications only"]
+    #[doc = "@events The events to report in the order they happened; 1-20 events"]
+    #[derive(Clone, Serialize)]
+    #[serde(tag = "@type", rename = "reportSimBindingDiagnostics")]
+    pub struct ReportSimBindingDiagnostics {
+        pub events: Vec<Option<Box<super::types::SimBindingDiagnosticEvent>>>,
+    }
+    impl crate::sealed::Sealed for ReportSimBindingDiagnostics {}
+    impl crate::Request for ReportSimBindingDiagnostics {
+        type Response = super::types::Ok;
+        const METHOD: &'static str = "reportSimBindingDiagnostics";
+    }
     #[doc = "@description Returns information about the business bot that is connected to the current user account. Returns a 404 error if there is no connected bot"]
     #[derive(Clone, Serialize)]
     #[serde(tag = "@type", rename = "getBusinessConnectedBot")]
@@ -39006,5 +39293,5 @@ pub mod functions {
         const METHOD: &'static str = "testReturnError";
     }
 }
-pub const CONSTRUCTOR_COUNT: usize = 2383;
-pub const FUNCTION_COUNT: usize = 1139;
+pub const CONSTRUCTOR_COUNT: usize = 2393;
+pub const FUNCTION_COUNT: usize = 1147;

@@ -8,8 +8,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 
 /// Exact upstream build expected by the optional native interface.
-pub const TD_VERSION: &str = "1.8.72";
-pub const TD_COMMIT: &str = "13dc0eb1222c037858df722cb0141ec436bb23b2";
+pub const TD_VERSION: &str = "1.8.73";
+pub const TD_COMMIT: &str = "61f2c63ee8aa0020f00d1d937b3eefb47a466767";
 
 mod sealed {
     pub trait Sealed {}
