@@ -30,3 +30,11 @@ and `scripts/native-build.sh` for source-build and release verification details.
 The CI builds source-pinned Linux x86_64 (Ubuntu 24.04 runtime) and Apple Silicon libraries. Separate clean consumers verify the compressed artifact hash and run the actual offline lifecycle without rebuilding TDLib. See [artifact verification](docs/design.md#native-binary-artifacts-and-clean-consumers).
 Windows runs the Rust API and optional loader compile/tests, not a claimed
 Windows native build.
+
+For applications that must check metadata before decoding private content, use
+`Native::receive_projected` with a narrow caller-defined serde type. The callback
+cannot outlive the borrowed native buffer. The library checks recursive duplicate
+keys and bounded structural work, routes exact receipts and handles Closed even
+when projection is skipped. TDLib itself still receives complete raw JSON; the
+application must enforce authorization and choose minimal fields. See
+[selective decoding](docs/design.md#selective-application-decoding).

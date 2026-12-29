@@ -39,7 +39,7 @@ promise semver stability across new TL versions.
 Use the modern client-ID JSON API, not legacy td_json_client pointers. Native
 loading is explicit and unsafe (native artifact trust), with no build-time
 downloads, version and commit check, single process-wide one-shot owner,
-non-Send/non-Sync owner, bounded JSON copy before next ABI use, bounded client
+non-Send/non-Sync owner, bounded borrowed UTF-8 processing before next ABI use, bounded client
 and request registries. The receipt identifies the exact client and checked
 monotonic serial, encoded as opaque @extra. Correlation is a local facility,
 not delivery or cancellation proof. A response with a different client or
@@ -52,6 +52,36 @@ This library provides mechanism, not authorization policy: consumers must
 control account access, allowed operations, private data, and persistence.
 No actual account, network, authentication, or call behavior is exercised by
 ordinary tests. Official tgcalls media is a separate project.
+
+## Selective application decoding
+
+`Native::receive_projected` runs a synchronous higher-ranked callback with an
+opaque borrowed `ProjectedEvent`. The update offers its discriminator and a
+caller-defined owned serde projection, then an optional explicit generated
+update decode. Reply projection consumes the exact matching typed receipt;
+unknown/retired receipts expose no payload, and a matching receipt is retired
+before application code executes. The Closed update changes native client
+bookkeeping independently of the caller's projection, including callback
+error/panic. The existing `Native::receive` remains the full decoding entry
+point and shares the routing path. Malformed wire metadata now fails earlier
+(e.g. a malformed matched error response is rejected by receive rather than
+its later decode); valid generated responses remain supported. Generic
+projections must check the appropriate wire discriminator and field shapes.
+
+The validator borrows the native NUL-terminated UTF-8 buffer (less than 16 MiB),
+checks JSON structure and recursively rejects duplicate decoded object keys.
+It bounds nesting (64), encoded key size (1024 bytes), discriminator size (256
+bytes), node count (250,000), and cumulative nested-validation input (128 MiB).
+The preflight rejects unpaired UTF-16 escapes even in ignored strings. The
+serde_json borrowed `RawValue` validator does not construct a complete Value,
+clone the wire or deserialize ignored string values. It does scan all raw bytes
+and allocate decoded object keys; the budgets are not a guarantee of total
+process memory consumption. Invalid wire/projections return redacted errors.
+An application may intentionally deserialize all fields via its own serde type;
+selective decoding is not an authorization boundary or content-isolation claim.
+TDLib itself necessarily receives the entire raw response in process and can
+maintain local native state. The application must enforce account authority,
+receive-time consent, safe field selection and timely disposal of decoded data.
 
 ## Upgrade automation
 

@@ -5,12 +5,11 @@
 //! A client must be closed using the Close request and the resulting
 //! AuthorizationStateClosed update observed before exiting. TDLib owns native
 //! actors; dropping this Rust object does not pretend to close them.
-use crate::{
-    Request, TD_COMMIT, TD_VERSION,
-    api::types::{AuthorizationState, Update},
-};
+use crate::{Request, TD_COMMIT, TD_VERSION, api::types::Update};
 use libloading::Library;
 use serde::{Serialize, de::DeserializeOwned};
+mod projection;
+pub use projection::{ProjectedEvent, ProjectedReply, ProjectedUpdate};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -249,67 +248,48 @@ impl Native {
             self.pending.remove(&receipt.serial);
         }
     }
-    /// Receive at most one event (timeout in milliseconds, capped at 1000).
-    /// Only this owner can call receive. The native borrowed buffer is copied
-    /// and decoded before any subsequent native call.
+    /// Receive at most one fully decoded event (timeout in milliseconds, capped at 1000).
+    /// For metadata-first applications use [`Self::receive_projected`] instead.
     pub fn receive(&mut self, timeout_ms: u16) -> Result<Option<Event>> {
+        self.receive_projected(timeout_ms, |event| event.into_event())
+    }
+    /// Receive one event and project only the fields the application needs.
+    ///
+    /// The callback executes synchronously before the next native call. Its
+    /// result must not borrow the TDLib buffer. Correlation and native Closed
+    /// bookkeeping precede the callback, even if it fails or panics. A matching
+    /// receipt is retired once; skipping or rejecting it is terminal locally.
+    ///
+    /// This is a mechanism for selective application decoding, not access
+    /// control: TDLib returns the complete raw JSON into this process, and the
+    /// caller may deliberately deserialize it. The bounded validator scans all
+    /// bytes and decodes object keys, not ignored string values.
+    ///
+    /// ```compile_fail
+    /// # use tdlib_native::native::{Native, ProjectedEvent};
+    /// # fn cannot_escape(native: &mut Native) {
+    /// let escaped = native.receive_projected(0, |event| match event {
+    ///     ProjectedEvent::Update { update, .. } => Ok(update),
+    ///     _ => panic!(),
+    /// });
+    /// # }
+    /// ```
+    pub fn receive_projected<T>(
+        &mut self,
+        timeout_ms: u16,
+        project: impl for<'wire> FnOnce(ProjectedEvent<'wire>) -> Result<T>,
+    ) -> Result<Option<T>> {
         if timeout_ms > 1000 {
             return Err(Error::Limit);
         }
         let ptr = unsafe { (self.receive)(f64::from(timeout_ms) / 1000.0) };
-        let Some(value) = unsafe { copy_json(ptr) }? else {
-            return Ok(None);
-        };
-        self.handle_value(value).map(Some)
+        // No further receive/execute occurs during the synchronous callback.
+        unsafe { with_json(ptr, |wire| self.route_wire(wire).and_then(project)) }
     }
+    #[cfg(test)]
     fn handle_value(&mut self, value: Value) -> Result<Event> {
-        let client = ClientId(
-            value
-                .get("@client_id")
-                .and_then(Value::as_i64)
-                .and_then(|x| i32::try_from(x).ok())
-                .ok_or(Error::InvalidResponse)?,
-        );
-        if let Some(extra) = value.get("@extra") {
-            let serial = extra
-                .as_str()
-                .and_then(|x| x.parse::<u64>().ok())
-                .filter(|&n| extra.as_str() == Some(n.to_string().as_str()));
-            let Some(serial) = serial else {
-                return Err(Error::InvalidResponse);
-            };
-            if !self
-                .pending
-                .get(&serial)
-                .is_some_and(|state| state.client == client)
-            {
-                return Ok(Event::UnmatchedReply);
-            }
-            self.pending.remove(&serial);
-            return Ok(Event::Reply(Reply {
-                client,
-                serial,
-                value,
-            }));
-        }
-        if !self.clients.contains(&client) {
-            return Err(Error::InvalidClient);
-        }
-        let update: Update = serde_json::from_value(value).map_err(|_| Error::InvalidResponse)?;
-        if matches!(&update,Update::UpdateAuthorizationState{authorization_state:Some(state)} if matches!(state.as_ref(),AuthorizationState::AuthorizationStateClosed))
-        {
-            self.clients.remove(&client);
-            self.closing.remove(&client);
-            // TDLib promises no further updates, not no replies. Preserve the
-            // exact already-submitted Close receipt regardless of observed
-            // update/reply ordering; retire all other receipts on Closed.
-            self.pending
-                .retain(|_, state| state.client != client || state.closing);
-        }
-        Ok(Event::Update {
-            client,
-            update: Box::new(update),
-        })
+        let wire = serde_json::to_string(&value).map_err(|_| Error::InvalidJson)?;
+        self.route_wire(&wire)?.into_event()
     }
     /// Number of currently tracked clients, not proof that native work ended.
     pub fn client_count(&self) -> usize {
@@ -362,10 +342,12 @@ fn encode_request<R: Request>(request: &R, serial: u64, limit: usize) -> Result<
     CString::new(writer.data).map_err(|_| Error::InvalidJson)
 }
 
-// SAFETY: TDLib guarantees a NUL-terminated borrowed result valid until the
-// next receive/execute on this thread. Scan no further than the configured cap,
-// then parse bytes while the pointer is still valid. Never return a borrow.
-unsafe fn copy_json(ptr: *const c_char) -> Result<Option<Value>> {
+// SAFETY: TDLib guarantees a NUL-terminated result valid until the next
+// receive/execute on this thread. The callback cannot return a borrow.
+unsafe fn with_json<T>(
+    ptr: *const c_char,
+    f: impl for<'wire> FnOnce(&'wire str) -> Result<T>,
+) -> Result<Option<T>> {
     if ptr.is_null() {
         return Ok(None);
     }
@@ -374,18 +356,26 @@ unsafe fn copy_json(ptr: *const c_char) -> Result<Option<Value>> {
     while len < MAX_JSON {
         if unsafe { p.add(len).read() } == 0 {
             let bytes = unsafe { std::slice::from_raw_parts(p, len) };
-            return serde_json::from_slice(bytes)
-                .map(Some)
-                .map_err(|_| Error::InvalidJson);
+            let wire = std::str::from_utf8(bytes).map_err(|_| Error::InvalidJson)?;
+            return f(wire).map(Some);
         }
         len += 1;
     }
     Err(Error::Limit)
 }
+// Small fixed synchronous bootstrap responses only, not receive events.
+unsafe fn copy_json(ptr: *const c_char) -> Result<Option<Value>> {
+    unsafe {
+        with_json(ptr, |wire| {
+            serde_json::from_str(wire).map_err(|_| Error::InvalidJson)
+        })
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::types::AuthorizationState;
     use crate::api::types::OptionValue;
     fn pending(serial: u64, client: i32) -> Pending<OptionValue> {
         Pending {
