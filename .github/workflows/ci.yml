@@ -1,7 +1,13 @@
 name: CI
 on:
+  # Historical-base trigger and its draft use the deliberate exact-head
+  # workflow_dispatch in upstream.yml, not incidental duplicate native builds.
   push:
+    branches-ignore:
+      - rehearsal/tdlib-1.8.72-base
   pull_request:
+    branches-ignore:
+      - rehearsal/tdlib-1.8.72-base
   workflow_dispatch:
 permissions:
   contents: read

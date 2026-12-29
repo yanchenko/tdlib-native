@@ -1,5 +1,11 @@
 name: Upstream TDLib watch
 on:
+  # This push trigger exists only on the historical rehearsal base.
+  push:
+    branches:
+      - rehearsal/tdlib-1.8.72-base
+    paths:
+      - .github/rehearsal/tdlib-1.8.72-to-1.8.73.trigger
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
@@ -15,6 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   discover:
+    if: github.event_name != 'push' || (github.ref == 'refs/heads/rehearsal/tdlib-1.8.72-base' && github.event.before == '80f64ae1c2a05c7691e01835b316197a69de7a89' && !github.event.forced && !github.event.deleted && !github.event.created)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -27,7 +34,15 @@ jobs:
         with:
           persist-credentials: false
       - id: upstream
-        run: python3 scripts/upstream.py
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            python3 scripts/test_verify_rehearsal_trigger.py
+            python3 scripts/verify_rehearsal_trigger.py before
+          fi
+          python3 scripts/upstream.py
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            python3 scripts/verify_rehearsal_trigger.py after
+          fi
   candidate:
     needs: discover
     if: needs.discover.outputs.changed == 'true'
@@ -60,7 +75,7 @@ jobs:
           retention-days: 7
   open-pr:
     needs: [discover, candidate]
-    if: needs.candidate.result == 'success' && ((github.ref == 'refs/heads/main' && !inputs.rehearsal) || (github.event_name == 'workflow_dispatch' && inputs.rehearsal && startsWith(github.ref, 'refs/heads/rehearsal/tdlib-')))
+    if: needs.candidate.result == 'success' && ((github.event_name != 'push' && github.ref == 'refs/heads/main' && !inputs.rehearsal) || (github.event_name == 'workflow_dispatch' && inputs.rehearsal && startsWith(github.ref, 'refs/heads/rehearsal/tdlib-')) || (github.event_name == 'push' && github.ref == 'refs/heads/rehearsal/tdlib-1.8.72-base' && github.event.before == '80f64ae1c2a05c7691e01835b316197a69de7a89' && !github.event.forced && !github.event.deleted && !github.event.created))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -74,7 +89,7 @@ jobs:
       VERSION: ${{ needs.discover.outputs.version }}
       REVISION: ${{ needs.discover.outputs.commit }}
       SCHEMA_SHA: ${{ needs.discover.outputs.schema_sha256 }}
-      REHEARSAL: ${{ inputs.rehearsal }}
+      REHEARSAL: ${{ github.event_name == 'push' || inputs.rehearsal }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -97,6 +112,12 @@ jobs:
             echo "Unsupported candidate base" >&2
             exit 1
           fi
+          assert_rehearsal_base() {
+            if [ "$REHEARSAL" = true ]; then
+              test "$(git ls-remote origin "refs/heads/$base" | awk '{print $1}')" = "$GITHUB_SHA"
+            fi
+          }
+          assert_rehearsal_base
           existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base "$base" --state open --json number --jq '.[0].number // empty')"
           closed="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base "$base" --state closed --json number --jq '.[0].number // empty')"
           if [ -n "$closed" ]; then echo "Previous candidate was closed; explicit maintainer decision required" >&2; exit 1; fi
@@ -135,9 +156,11 @@ jobs:
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git commit -m "Update official TDLib pin to $VERSION (${REVISION:0:12})"
             head="$(git rev-parse HEAD)"
+            assert_rehearsal_base
             git push origin "HEAD:refs/heads/$branch"
           fi
           test "$(git ls-remote origin "refs/heads/$branch" | awk '{print $1}')" = "$head"
+          assert_rehearsal_base
           gh pr create --draft --repo "$GITHUB_REPOSITORY" --base "$base" --head "$branch" --title "Update TDLib to $VERSION" --body "Official master commit: $REVISION. Schema SHA-256: $SCHEMA_SHA. Deterministic generation, offline API tests and cargo publish dry-run passed in this workflow. $note No automatic merge or release."
           printf 'branch=%s\nhead=%s\n' "$branch" "$head" >> "$GITHUB_OUTPUT"
   dispatch-ci:
@@ -159,6 +182,10 @@ jobs:
           # candidate branch head without any PAT or broader account token.
           [[ "$BRANCH" =~ ^(automation/tdlib-|rehearsal/upgrade-tdlib-)[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{12}$ ]]
           [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$BRANCH" == rehearsal/upgrade-tdlib-* ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^rehearsal/tdlib-[0-9]+\.[0-9]+\.[0-9]+-base$ ]]
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')" = "$GITHUB_SHA"
+          fi
           actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq '.object.sha')"
           test "$actual" = "$HEAD"
           existing="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$HEAD" --json headSha,status,conclusion,event --limit 20 --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")]')"
