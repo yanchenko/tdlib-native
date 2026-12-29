@@ -36,5 +36,8 @@ For applications that must check metadata before decoding private content, use
 cannot outlive the borrowed native buffer. The library checks recursive duplicate
 keys and bounded structural work, routes exact receipts and handles Closed even
 when projection is skipped. TDLib itself still receives complete raw JSON; the
-application must enforce authorization and choose minimal fields. See
+application must enforce authorization and choose minimal fields. Reply
+decoding consumes a one-shot reply and borrows the exact request receipt:
+a mismatch does not lose an unrelated outstanding key. Authority-sensitive
+owners must fail closed on outer receive errors. See
 [selective decoding](docs/design.md#selective-application-decoding).

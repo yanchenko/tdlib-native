@@ -58,7 +58,9 @@ impl std::error::Error for Error {}
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ClientId(i32);
 
-/// One request receipt. Neither cloneable nor reusable after decoding.
+/// One non-cloneable request receipt, identifying a client and serial.
+/// Decoding borrows this key and consumes the one-shot reply. Passing the
+/// wrong key never loses the caller's ability to retire its own request.
 pub struct Pending<R> {
     client: ClientId,
     serial: u64,
@@ -74,8 +76,10 @@ impl Reply {
     pub fn matches<R>(&self, key: &Pending<R>) -> bool {
         self.client == key.client && self.serial == key.serial
     }
-    pub fn decode<R: DeserializeOwned>(self, key: Pending<R>) -> Result<R> {
-        if !self.matches(&key) {
+    /// Consume this reply, borrowing the receipt so a mismatch cannot orphan
+    /// the unrelated outstanding request. A correlated reply is terminal.
+    pub fn decode<R: DeserializeOwned>(self, key: &Pending<R>) -> Result<R> {
+        if !self.matches(key) {
             return Err(Error::UnexpectedResponse);
         }
         if self.value.get("@type").and_then(Value::as_str) == Some("error") {
@@ -259,6 +263,14 @@ impl Native {
     /// result must not borrow the TDLib buffer. Correlation and native Closed
     /// bookkeeping precede the callback, even if it fails or panics. A matching
     /// receipt is retired once; skipping or rejecting it is terminal locally.
+    /// Borrowing a request key for decode never consumes that key; the reply
+    /// itself is consumed, and a duplicate native event is unmatched.
+    ///
+    /// The outer `Err` may be structural/routing failure or an error returned
+    /// by the callback. An authority-sensitive owner must fail closed on
+    /// such errors, since an authorization-changing update may not have been
+    /// delivered. Return an application denial as `Ok(Err(...))` with a
+    /// nested result if it must be distinguished from receive failure.
     ///
     /// This is a mechanism for selective application decoding, not access
     /// control: TDLib returns the complete raw JSON into this process, and the
@@ -394,14 +406,14 @@ mod tests {
     #[test]
     fn exact_receipt_and_redacted_server_error() {
         assert!(
-            matches!(reply(7,1,serde_json::json!({"@type":"optionValueString","value":"v"})).decode(pending(7,1)),Ok(OptionValue::OptionValueString{value}) if value=="v")
+            matches!(reply(7,1,serde_json::json!({"@type":"optionValueString","value":"v"})).decode(&pending(7,1)),Ok(OptionValue::OptionValueString{value}) if value=="v")
         );
         assert!(matches!(
-            reply(7, 2, Value::Null).decode(pending(7, 1)),
+            reply(7, 2, Value::Null).decode(&pending(7, 1)),
             Err(Error::UnexpectedResponse)
         ));
         assert!(matches!(
-            reply(8, 1, Value::Null).decode(pending(7, 1)),
+            reply(8, 1, Value::Null).decode(&pending(7, 1)),
             Err(Error::UnexpectedResponse)
         ));
         assert!(matches!(
@@ -410,7 +422,7 @@ mod tests {
                 1,
                 serde_json::json!({"@type":"error","code":406,"message":"sensitive fixture"})
             )
-            .decode(pending(7, 1)),
+            .decode(&pending(7, 1)),
             Err(Error::Server { code: 406 })
         ));
     }
@@ -469,7 +481,7 @@ mod tests {
         ) else {
             panic!("close reply");
         };
-        assert!(matches!(reply.decode(close), Ok(TdOk::Ok)));
+        assert!(matches!(reply.decode(&close), Ok(TdOk::Ok)));
     }
     #[test]
     #[ignore = "requires trusted local official library and explicit network isolation"]
@@ -511,7 +523,7 @@ mod tests {
             match native.receive(50).unwrap() {
                 Some(Event::Reply(reply)) if get.as_ref().is_some_and(|k| reply.matches(k)) => {
                     assert!(matches!(
-                        reply.decode(get.take().unwrap()),
+                        reply.decode(&get.take().unwrap()),
                         Ok(AuthorizationState::AuthorizationStateWaitTdlibParameters)
                     ));
                 }
@@ -534,7 +546,7 @@ mod tests {
         while start.elapsed() < std::time::Duration::from_secs(5) && (!closed || close.is_some()) {
             match native.receive(50).unwrap() {
                 Some(Event::Reply(reply)) if close.as_ref().is_some_and(|k| reply.matches(k)) => {
-                    assert!(matches!(reply.decode(close.take().unwrap()), Ok(TdOk::Ok)))
+                    assert!(matches!(reply.decode(&close.take().unwrap()), Ok(TdOk::Ok)))
                 }
                 Some(Event::Update { client, update }) if client == id => {
                     if matches!(*update,Update::UpdateAuthorizationState{authorization_state:Some(ref state)} if matches!(**state,AuthorizationState::AuthorizationStateClosed))

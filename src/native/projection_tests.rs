@@ -127,7 +127,7 @@ fn reply_project_consumes_exact_receipt_and_never_wrong_payload() {
             ProjectedEvent::Reply(r) => {
                 assert!(r.matches(&a));
                 assert!(!r.matches(&b));
-                r.project::<_, OptionValue>(b).map(|_| ())
+                r.project::<_, OptionValue>(&b).map(|_| ())
             }
             _ => panic!("reply"),
         }),
@@ -168,7 +168,7 @@ fn projected_lifecycle_and_server_error_are_terminal_before_callback() {
     ));
     assert!(matches!(
         n.receive_projected(0, |e| match e {
-            ProjectedEvent::Reply(r) => r.project::<_, TdOk>(close),
+            ProjectedEvent::Reply(r) => r.project::<_, TdOk>(&close),
             _ => panic!("reply"),
         }),
         Err(Error::Server { code: 406 })
@@ -206,7 +206,9 @@ fn projection_panic_does_not_resurrect_receipt_and_legacy_receive_still_decodes(
     let Ok(Some(Event::Reply(reply))) = n.receive(0) else {
         panic!("legacy reply")
     };
-    assert!(matches!(reply.decode(b),Ok(OptionValue::OptionValueString{value}) if value=="legacy"));
+    assert!(
+        matches!(reply.decode(&b),Ok(OptionValue::OptionValueString{value}) if value=="legacy")
+    );
 }
 
 #[test]
@@ -230,5 +232,145 @@ fn malformed_exact_reply_is_retired_without_payload() {
     assert!(matches!(
         n.receive_projected(0, |e| Ok(matches!(e, ProjectedEvent::UnmatchedReply))),
         Ok(Some(true))
+    ));
+}
+
+#[test]
+fn mismatched_projected_receipt_retains_exact_permit_and_capacity() {
+    let mut n = fake();
+    let first = n.create_client().unwrap();
+    let second = n.create_client().unwrap();
+    let request = GetOption {
+        name: "fixture".into(),
+    };
+    let a = n.send(first, &request).unwrap();
+    let b = n.send(second, &request).unwrap();
+    let mut outstanding = (2..MAX_PENDING)
+        .map(|_| n.send(first, &request).unwrap())
+        .collect::<Vec<_>>();
+    assert!(matches!(n.send(first, &request), Err(Error::Limit)));
+
+    wire(format!(
+        r#"{{"@client_id":1,"@type":"optionValueString","@extra":"{}","value":"wrong receipt"}}"#,
+        a.serial
+    ));
+    assert!(matches!(
+        n.receive_projected(0, |event| match event {
+            ProjectedEvent::Reply(reply) => reply.project::<_, OptionValue>(&b),
+            _ => panic!("reply"),
+        }),
+        Err(Error::UnexpectedResponse)
+    ));
+    assert_eq!(n.pending.len(), MAX_PENDING - 1);
+    assert!(!n.pending.contains_key(&a.serial));
+    assert!(n.pending.contains_key(&b.serial));
+    // The incorrect permit must remain owned by the caller and usable to
+    // retire the exact outstanding request, releasing that capacity.
+    let b_serial = b.serial;
+    n.retire(b);
+    assert_eq!(n.pending.len(), MAX_PENDING - 2);
+    outstanding.push(n.send(first, &request).unwrap());
+    outstanding.push(n.send(first, &request).unwrap());
+    assert!(matches!(n.send(first, &request), Err(Error::Limit)));
+
+    for (client, serial) in [(1, a.serial), (2, b_serial)] {
+        wire(format!(
+            r#"{{"@client_id":{client},"@type":"optionValueString","@extra":"{serial}","value":"late"}}"#
+        ));
+        assert!(matches!(n.receive(0), Ok(Some(Event::UnmatchedReply))));
+    }
+    for pending in outstanding {
+        n.retire(pending);
+    }
+    assert!(n.pending.is_empty());
+}
+
+#[test]
+fn mismatched_full_and_projected_decode_preserve_exact_later_reply() {
+    for projected in [false, true] {
+        let mut n = fake();
+        let id = n.create_client().unwrap();
+        let request = GetOption {
+            name: "fixture".into(),
+        };
+        let a = n.send(id, &request).unwrap();
+        let b = n.send(id, &request).unwrap();
+        wire(format!(
+            r#"{{"@client_id":1,"@type":"optionValueString","@extra":"{}","value":"other"}}"#,
+            a.serial
+        ));
+        let result = if projected {
+            n.receive_projected(0, |event| match event {
+                ProjectedEvent::Reply(reply) => reply.decode(&b),
+                _ => panic!("reply"),
+            })
+        } else {
+            match n.receive(0).unwrap().unwrap() {
+                Event::Reply(reply) => reply.decode(&b).map(Some),
+                _ => panic!("reply"),
+            }
+        };
+        assert!(matches!(result, Err(Error::UnexpectedResponse)));
+        assert!(n.pending.contains_key(&b.serial));
+        wire(format!(
+            r#"{{"@client_id":1,"@type":"optionValueString","@extra":"{}","value":"exact"}}"#,
+            b.serial
+        ));
+        let result = if projected {
+            n.receive_projected(0, |event| match event {
+                ProjectedEvent::Reply(reply) => reply.decode(&b),
+                _ => panic!("reply"),
+            })
+        } else {
+            match n.receive(0).unwrap().unwrap() {
+                Event::Reply(reply) => reply.decode(&b).map(Some),
+                _ => panic!("reply"),
+            }
+        };
+        assert!(
+            matches!(result, Ok(Some(OptionValue::OptionValueString{value})) if value=="exact")
+        );
+        assert!(n.pending.is_empty());
+        assert!(matches!(n.receive(0), Ok(Some(Event::UnmatchedReply))));
+        n.retire(b);
+        assert!(n.pending.is_empty());
+    }
+}
+
+#[test]
+fn application_denial_is_distinct_from_outer_receive_error() {
+    let mut n = fake();
+    let id = n.create_client().unwrap();
+    let called = Cell::new(false);
+    // Even an authority-changing event can be structurally invalid and
+    // never reach the callback. The application cannot interpret outer
+    // Error as an ordinary policy denial or evidence that authority remains.
+    wire(
+        r#"{"@client_id":1,"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateClosed","@type":"authorizationStateReady"}}"#,
+    );
+    assert!(matches!(
+        n.receive_projected(0, |_| -> Result<()> {
+            called.set(true);
+            Ok(())
+        }),
+        Err(Error::InvalidResponse) | Err(Error::InvalidJson)
+    ));
+    assert!(!called.get());
+    // An explicit inner decision, unlike outer receive failure, proves the
+    // application callback observed valid routed metadata.
+    wire(r#"{"@client_id":1,"@type":"updateNewMessage"}"#);
+    let result = n.receive_projected(0, |event| match event {
+        ProjectedEvent::Update { client, update } => {
+            assert!(client == id);
+            assert_eq!(update.kind(), "updateNewMessage");
+            Ok(Err::<(), _>("application policy denied"))
+        }
+        _ => panic!("update"),
+    });
+    assert!(matches!(result, Ok(Some(Err("application policy denied")))));
+    wire(r#"{"@client_id":1,"@type":"updateNewMessage"}"#);
+    assert!(matches!(
+        n.receive_projected(0, |_| -> Result<()> { Err(Error::InvalidResponse) }),
+        Err(Error::InvalidResponse)
     ));
 }

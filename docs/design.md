@@ -58,9 +58,12 @@ ordinary tests. Official tgcalls media is a separate project.
 `Native::receive_projected` runs a synchronous higher-ranked callback with an
 opaque borrowed `ProjectedEvent`. The update offers its discriminator and a
 caller-defined owned serde projection, then an optional explicit generated
-update decode. Reply projection consumes the exact matching typed receipt;
-unknown/retired receipts expose no payload, and a matching receipt is retired
-before application code executes. The Closed update changes native client
+update decode. Reply projection consumes the one-shot reply and borrows the
+exact matching typed receipt. A caller using an incorrect receipt still owns
+that unrelated pending key and can retire it or use its own later matching
+reply; the actual correlated reply is terminal. Unknown/retired receipts
+expose no payload, and the map retires the exact matching serial before
+application code executes. The Closed update changes native client
 bookkeeping independently of the caller's projection, including callback
 error/panic. The existing `Native::receive` remains the full decoding entry
 point and shares the routing path. Malformed wire metadata now fails earlier
@@ -77,6 +80,13 @@ serde_json borrowed `RawValue` validator does not construct a complete Value,
 clone the wire or deserialize ignored string values. It does scan all raw bytes
 and allocate decoded object keys; the budgets are not a guarantee of total
 process memory consumption. Invalid wire/projections return redacted errors.
+An outer receive error can occur before the callback observes an
+authorization-changing update; it can also be a callback error. An
+authority-sensitive native owner must fail closed (invalidate the relevant
+authority, or all affected authority if the client is not known), rather
+than treating it as an ordinary application denial. An intentional policy
+decision can be returned as a nested result, `Ok(Err(decision))`, so the outer
+receive result remains distinguishable. The wrapper does not own that policy.
 An application may intentionally deserialize all fields via its own serde type;
 selective decoding is not an authorization boundary or content-isolation claim.
 TDLib itself necessarily receives the entire raw response in process and can

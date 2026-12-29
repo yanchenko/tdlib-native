@@ -49,7 +49,9 @@ impl ProjectedUpdate<'_> {
 }
 
 /// A correlated reply, retired before this value is delivered. The terminal
-/// projection or typed decoding consumes both the reply and exact receipt.
+/// projection or typed decoding consumes this reply and borrows the exact
+/// receipt. A wrong receipt remains available to its owner for retirement or
+/// its own later matching reply.
 pub struct ProjectedReply<'wire> {
     wire: &'wire str,
     client: ClientId,
@@ -68,8 +70,8 @@ impl ProjectedReply<'_> {
     }
     /// Terminal selective decode for the exact request receipt. Mismatch or
     /// server error never yields the response body.
-    pub fn project<R, P: DeserializeOwned>(self, key: Pending<R>) -> Result<P> {
-        if !self.matches(&key) {
+    pub fn project<R, P: DeserializeOwned>(self, key: &Pending<R>) -> Result<P> {
+        if !self.matches(key) {
             return Err(Error::UnexpectedResponse);
         }
         if let Some(code) = self.server_error {
@@ -78,7 +80,7 @@ impl ProjectedReply<'_> {
         decode(self.wire)
     }
     /// Explicit opt-in to the generated response type.
-    pub fn decode<R: DeserializeOwned>(self, key: Pending<R>) -> Result<R> {
+    pub fn decode<R: DeserializeOwned>(self, key: &Pending<R>) -> Result<R> {
         self.project(key)
     }
 }
