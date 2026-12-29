@@ -20,6 +20,9 @@ unsafe extern "C" fn send(_: c_int, _: *const c_char) {}
 unsafe extern "C" fn receive(_: c_double) -> *const c_char {
     WIRE.with(|w| w.borrow().as_ref().map_or(std::ptr::null(), |s| s.as_ptr()))
 }
+unsafe extern "C" fn execute(_: *const c_char) -> *const c_char {
+    std::ptr::null()
+}
 fn fake() -> Native {
     NEXT.with(|n| n.set(0));
     WIRE.with(|w| *w.borrow_mut() = None);
@@ -27,6 +30,7 @@ fn fake() -> Native {
         create,
         send,
         receive,
+        execute,
         clients: HashSet::new(),
         seen: HashSet::new(),
         closing: HashSet::new(),
@@ -38,6 +42,56 @@ fn fake() -> Native {
 fn wire(s: impl AsRef<[u8]>) {
     WIRE.with(|w| *w.borrow_mut() = Some(CString::new(s.as_ref()).unwrap()));
 }
+#[test]
+fn synchronous_html_parse_is_typed_and_does_not_submit_a_client_request() {
+    use crate::api::types::{FormattedText, TextEntity, TextEntityType};
+    unsafe extern "C" fn parse(request: *const c_char) -> *const c_char {
+        let request = unsafe { std::ffi::CStr::from_ptr(request) };
+        let Ok(value) = serde_json::from_slice::<Value>(request.to_bytes()) else {
+            return std::ptr::null();
+        };
+        // Only the synchronous fixed HTML request is accepted by this fixture.
+        if value
+            == serde_json::json!({"@type":"parseTextEntities", "text":"🦀 <b>hello</b>", "parse_mode":{"@type":"textParseModeHTML"}})
+        {
+            c"{\"@type\":\"formattedText\",\"text\":\"🦀 hello\",\"entities\":[{\"@type\":\"textEntity\",\"offset\":3,\"length\":5,\"type\":{\"@type\":\"textEntityTypeBold\"}}]}".as_ptr()
+        } else if value["text"] == "invalid" {
+            c"{\"@type\":\"error\",\"code\":400,\"message\":\"redacted fixture\"}".as_ptr()
+        } else {
+            std::ptr::null()
+        }
+    }
+    let mut native = fake();
+    native.execute = parse;
+    let FormattedText::FormattedText { text, entities } = native
+        .parse_telegram_html("🦀 <b>hello</b>".into())
+        .unwrap();
+    assert_eq!(text, "🦀 hello");
+    let Some(TextEntity::TextEntity {
+        offset,
+        length,
+        r#type,
+    }) = entities[0].as_deref()
+    else {
+        panic!("missing typed entity")
+    };
+    assert_eq!((*offset, *length), (3, 5));
+    assert!(matches!(
+        r#type.as_deref(),
+        Some(TextEntityType::TextEntityTypeBold)
+    ));
+    assert!(matches!(
+        native.parse_telegram_html("invalid".into()),
+        Err(Error::Server { code: 400 })
+    ));
+    assert!(matches!(
+        native.parse_telegram_html("other".into()),
+        Err(Error::InvalidResponse)
+    ));
+    assert_eq!(native.client_count(), 0);
+    assert!(native.pending.is_empty());
+}
+
 #[derive(Deserialize)]
 struct Header {
     message: MessageHeader,

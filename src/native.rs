@@ -5,7 +5,13 @@
 //! A client must be closed using the Close request and the resulting
 //! AuthorizationStateClosed update observed before exiting. TDLib owns native
 //! actors; dropping this Rust object does not pretend to close them.
-use crate::{Request, TD_COMMIT, TD_VERSION, api::types::Update};
+use crate::{
+    Request, TD_COMMIT, TD_VERSION,
+    api::{
+        functions::ParseTextEntities,
+        types::{FormattedText, TextParseMode, Update},
+    },
+};
 use libloading::Library;
 use serde::{Serialize, de::DeserializeOwned};
 mod projection;
@@ -82,18 +88,21 @@ impl Reply {
         if !self.matches(key) {
             return Err(Error::UnexpectedResponse);
         }
-        if self.value.get("@type").and_then(Value::as_str) == Some("error") {
-            let code = self
-                .value
-                .get("code")
-                .and_then(Value::as_i64)
-                .and_then(|x| i32::try_from(x).ok())
-                .ok_or(Error::InvalidResponse)?;
-            // The server's message is intentionally not exposed (notably code 406).
-            return Err(Error::Server { code });
-        }
-        serde_json::from_value(self.value).map_err(|_| Error::InvalidResponse)
+        decode_response(self.value)
     }
+}
+
+fn decode_response<R: DeserializeOwned>(value: Value) -> Result<R> {
+    if value.get("@type").and_then(Value::as_str) == Some("error") {
+        let code = value
+            .get("code")
+            .and_then(Value::as_i64)
+            .and_then(|x| i32::try_from(x).ok())
+            .ok_or(Error::InvalidResponse)?;
+        // The server's message is intentionally not exposed (notably code 406).
+        return Err(Error::Server { code });
+    }
+    serde_json::from_value(value).map_err(|_| Error::InvalidResponse)
 }
 
 pub enum Event {
@@ -118,6 +127,7 @@ pub struct Native {
     create: Create,
     send: Send,
     receive: Receive,
+    execute: Execute,
     clients: HashSet<ClientId>,
     seen: HashSet<ClientId>,
     closing: HashSet<ClientId>,
@@ -187,6 +197,7 @@ impl Native {
             create,
             send,
             receive,
+            execute,
             clients: HashSet::new(),
             seen: HashSet::new(),
             closing: HashSet::new(),
@@ -241,6 +252,22 @@ impl Native {
             _result: PhantomData,
         })
     }
+    /// Parse the fixed Telegram HTML formatting language locally. This is the
+    /// documented synchronous `parseTextEntities` operation, not a generic
+    /// execute interface; it creates no client or pending network request.
+    pub fn parse_telegram_html(&mut self, html: String) -> Result<FormattedText> {
+        let request = ParseTextEntities {
+            text: html,
+            parse_mode: Some(Box::new(TextParseMode::TextParseModeHTML)),
+        };
+        let raw = encode_bounded(&request, MAX_JSON)?;
+        // The sole native owner copies the result before receive/execute can
+        // invalidate it. No borrowed pointer or server message escapes.
+        let ptr = unsafe { (self.execute)(raw.as_ptr()) };
+        let value = unsafe { copy_json(ptr) }?.ok_or(Error::InvalidResponse)?;
+        decode_response(value)
+    }
+
     /// Retire a receipt locally without claiming cancellation of native work.
     /// A later matching reply is ignored, never replayed.
     pub fn retire<R>(&mut self, receipt: Pending<R>) {
@@ -335,16 +362,21 @@ impl Write for CappedWriter {
     }
 }
 fn encode_request<R: Request>(request: &R, serial: u64, limit: usize) -> Result<CString> {
+    encode_bounded(
+        &Envelope {
+            request,
+            extra: serial.to_string(),
+        },
+        limit,
+    )
+}
+fn encode_bounded(value: &impl Serialize, limit: usize) -> Result<CString> {
     let mut writer = CappedWriter {
         data: Vec::new(),
         cap: limit,
         exceeded: false,
     };
-    let envelope = Envelope {
-        request,
-        extra: serial.to_string(),
-    };
-    if serde_json::to_writer(&mut writer, &envelope).is_err() {
+    if serde_json::to_writer(&mut writer, value).is_err() {
         return Err(if writer.exceeded {
             Error::Limit
         } else {
@@ -375,7 +407,7 @@ unsafe fn with_json<T>(
     }
     Err(Error::Limit)
 }
-// Small fixed synchronous bootstrap responses only, not receive events.
+// Synchronous typed responses only, not receive events.
 unsafe fn copy_json(ptr: *const c_char) -> Result<Option<Value>> {
     unsafe {
         with_json(ptr, |wire| {
@@ -457,10 +489,14 @@ mod tests {
         unsafe extern "C" fn receive(_: c_double) -> *const c_char {
             std::ptr::null()
         }
+        unsafe extern "C" fn execute(_: *const c_char) -> *const c_char {
+            std::ptr::null()
+        }
         let mut n = Native {
             create,
             send,
             receive,
+            execute,
             clients: HashSet::new(),
             seen: HashSet::new(),
             closing: HashSet::new(),
