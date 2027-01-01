@@ -71,13 +71,39 @@ impl ProjectedReply<'_> {
     /// Terminal selective decode for the exact request receipt. Mismatch or
     /// server error never yields the response body.
     pub fn project<R, P: DeserializeOwned>(self, key: &Pending<R>) -> Result<P> {
+        self.check_receipt(key)?;
+        decode(self.wire)
+    }
+    /// Terminal metadata-first projection of a single correlated response.
+    ///
+    /// An application can select a narrow owned metadata projection `H` and
+    /// return its approval `A` from the guard. Only then is the caller's
+    /// content projection `P` decoded from the same immutable response.
+    /// Denial returns `Ok(None)`; receipt mismatch, server error and metadata
+    /// decoding failure return an error before the guard runs. This method
+    /// consumes the reply even on denial or failure.
+    ///
+    /// The caller selects both projections and is responsible for validating
+    /// the expected response kind and authorization; no policy is implicit.
+    pub fn project_guarded<R, H: DeserializeOwned, A, P: DeserializeOwned>(
+        self,
+        key: &Pending<R>,
+        guard: impl FnOnce(H) -> Option<A>,
+    ) -> Result<Option<(A, P)>> {
+        self.check_receipt(key)?;
+        let Some(approval) = guard(decode(self.wire)?) else {
+            return Ok(None);
+        };
+        Ok(Some((approval, decode(self.wire)?)))
+    }
+    fn check_receipt<R>(&self, key: &Pending<R>) -> Result<()> {
         if !self.matches(key) {
             return Err(Error::UnexpectedResponse);
         }
         if let Some(code) = self.server_error {
             return Err(Error::Server { code });
         }
-        decode(self.wire)
+        Ok(())
     }
     /// Explicit opt-in to the generated response type.
     pub fn decode<R: DeserializeOwned>(self, key: &Pending<R>) -> Result<R> {
