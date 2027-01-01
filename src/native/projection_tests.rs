@@ -1,6 +1,6 @@
 use super::*;
 use crate::api::{
-    functions::{Close, GetOption},
+    functions::{Close, GetMessage, GetOption},
     types::{Ok as TdOk, OptionValue},
 };
 use serde::Deserialize;
@@ -194,6 +194,160 @@ fn reply_project_consumes_exact_receipt_and_never_wrong_payload() {
         n.receive_projected(0, |e| Ok(matches!(e, ProjectedEvent::UnmatchedReply))),
         Ok(Some(true))
     ));
+}
+
+// A message reply carries authorization metadata and private content in one
+// native response. Exercise the public send/receive route, not a fabricated
+// ProjectedReply.
+#[derive(Deserialize)]
+struct MessageTarget {
+    chat_id: crate::Int53,
+    id: crate::Int53,
+}
+
+struct NeverDecode;
+impl<'de> Deserialize<'de> for NeverDecode {
+    fn deserialize<D: serde::Deserializer<'de>>(_: D) -> std::result::Result<Self, D::Error> {
+        panic!("unexpected response projection")
+    }
+}
+
+#[test]
+fn guarded_reply_skips_projections_for_wrong_receipt_and_server_error() {
+    let mut n = fake();
+    let client = n.create_client().unwrap();
+    let request = GetMessage {
+        chat_id: crate::Int53::new(-72).unwrap(),
+        message_id: crate::Int53::new(42).unwrap(),
+    };
+    let a = n.send(client, &request).unwrap();
+    let b = n.send(client, &request).unwrap();
+    wire(format!(
+        r#"{{"@client_id":1,"@type":"message","@extra":"{}","chat_id":-72,"id":42}}"#,
+        a.serial
+    ));
+    assert!(matches!(
+        n.receive_projected(0, |event| match event {
+            ProjectedEvent::Reply(reply) => reply.project_guarded::<_, NeverDecode, (), NeverDecode>(
+                &b,
+                |_| panic!("mismatched receipt reached guard"),
+            ),
+            _ => panic!("reply"),
+        }),
+        Err(Error::UnexpectedResponse)
+    ));
+    assert!(n.pending.contains_key(&b.serial));
+    wire(format!(
+        r#"{{"@client_id":1,"@type":"error","@extra":"{}","code":406,"message":"redacted"}}"#,
+        b.serial
+    ));
+    assert!(matches!(
+        n.receive_projected(0, |event| match event {
+            ProjectedEvent::Reply(reply) => reply.project_guarded::<_, NeverDecode, (), NeverDecode>(
+                &b,
+                |_| panic!("server error reached guard"),
+            ),
+            _ => panic!("reply"),
+        }),
+        Err(Error::Server { code: 406 })
+    ));
+    assert!(n.pending.is_empty());
+}
+
+#[test]
+fn guarded_reply_denial_does_not_deserialize_body_or_restore_receipt() {
+    let mut n = fake();
+    let client = n.create_client().unwrap();
+    let receipt = n
+        .send(
+            client,
+            &GetMessage {
+                chat_id: crate::Int53::new(-72).unwrap(),
+                message_id: crate::Int53::new(42).unwrap(),
+            },
+        )
+        .unwrap();
+    wire(format!(
+        r#"{{"@client_id":1,"@type":"message","@extra":"{}","chat_id":-72,"id":42,"content":{{"@type":"messageText","text":{{"@type":"formattedText","text":"private","entities":[]}}}}}}"#,
+        receipt.serial
+    ));
+    let called = Cell::new(false);
+    assert!(matches!(
+        n.receive_projected(0, |event| match event {
+            ProjectedEvent::Reply(reply) => reply.project_guarded::<_, MessageTarget, (), NeverDecode>(
+                &receipt,
+                |header| {
+                    assert_eq!((header.chat_id.get(), header.id.get()), (-72, 42));
+                    called.set(true);
+                    None
+                },
+            ),
+            _ => panic!("reply"),
+        }),
+        Ok(Some(None))
+    ));
+    assert!(called.get());
+    assert!(n.pending.is_empty());
+    assert!(matches!(n.receive(0), Ok(Some(Event::UnmatchedReply))));
+}
+
+#[test]
+fn guarded_reply_decodes_content_after_approval_from_same_response() {
+    thread_local! {
+        static APPROVED: Cell<bool> = const { Cell::new(false) };
+    }
+    struct Approved(i64);
+    #[derive(Deserialize)]
+    struct Body {
+        #[serde(deserialize_with = "after_approval")]
+        content: crate::api::types::MessageContent,
+    }
+    fn after_approval<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> std::result::Result<crate::api::types::MessageContent, D::Error> {
+        assert!(APPROVED.with(Cell::get));
+        Deserialize::deserialize(d)
+    }
+
+    APPROVED.with(|state| state.set(false));
+    let mut n = fake();
+    let client = n.create_client().unwrap();
+    let receipt = n
+        .send(
+            client,
+            &GetMessage {
+                chat_id: crate::Int53::new(-72).unwrap(),
+                message_id: crate::Int53::new(42).unwrap(),
+            },
+        )
+        .unwrap();
+    wire(format!(
+        r#"{{"@client_id":1,"@type":"message","@extra":"{}","chat_id":-72,"id":42,"content":{{"@type":"messageText","text":{{"@type":"formattedText","text":"approved","entities":[]}}}}}}"#,
+        receipt.serial
+    ));
+    let (approval, body) = n
+        .receive_projected(0, |event| match event {
+            ProjectedEvent::Reply(reply) => reply.project_guarded::<_, MessageTarget, Approved, Body>(
+                &receipt,
+                |header| {
+                    assert_eq!((header.chat_id.get(), header.id.get()), (-72, 42));
+                    APPROVED.with(|state| state.set(true));
+                    Some(Approved(header.id.get()))
+                },
+            ),
+            _ => panic!("reply"),
+        })
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(approval.0, 42);
+    assert!(matches!(
+        body.content,
+        crate::api::types::MessageContent::MessageText { text, .. }
+            if matches!(text.as_deref(), Some(crate::api::types::FormattedText::FormattedText { text, .. }) if text == "approved")
+    ));
+    assert!(n.pending.is_empty());
+    assert!(matches!(n.receive(0), Ok(Some(Event::UnmatchedReply))));
 }
 
 #[test]
