@@ -228,10 +228,11 @@ fn guarded_reply_skips_projections_for_wrong_receipt_and_server_error() {
     ));
     assert!(matches!(
         n.receive_projected(0, |event| match event {
-            ProjectedEvent::Reply(reply) => reply.project_guarded::<_, NeverDecode, (), NeverDecode>(
-                &b,
-                |_| panic!("mismatched receipt reached guard"),
-            ),
+            ProjectedEvent::Reply(reply) => {
+                reply.project_guarded::<_, NeverDecode, (), NeverDecode>(&b, |_| {
+                    panic!("mismatched receipt reached guard")
+                })
+            }
             _ => panic!("reply"),
         }),
         Err(Error::UnexpectedResponse)
@@ -243,10 +244,11 @@ fn guarded_reply_skips_projections_for_wrong_receipt_and_server_error() {
     ));
     assert!(matches!(
         n.receive_projected(0, |event| match event {
-            ProjectedEvent::Reply(reply) => reply.project_guarded::<_, NeverDecode, (), NeverDecode>(
-                &b,
-                |_| panic!("server error reached guard"),
-            ),
+            ProjectedEvent::Reply(reply) => {
+                reply.project_guarded::<_, NeverDecode, (), NeverDecode>(&b, |_| {
+                    panic!("server error reached guard")
+                })
+            }
             _ => panic!("reply"),
         }),
         Err(Error::Server { code: 406 })
@@ -274,14 +276,13 @@ fn guarded_reply_denial_does_not_deserialize_body_or_restore_receipt() {
     let called = Cell::new(false);
     assert!(matches!(
         n.receive_projected(0, |event| match event {
-            ProjectedEvent::Reply(reply) => reply.project_guarded::<_, MessageTarget, (), NeverDecode>(
-                &receipt,
-                |header| {
+            ProjectedEvent::Reply(reply) => {
+                reply.project_guarded::<_, MessageTarget, (), NeverDecode>(&receipt, |header| {
                     assert_eq!((header.chat_id.get(), header.id.get()), (-72, 42));
                     called.set(true);
                     None
-                },
-            ),
+                })
+            }
             _ => panic!("reply"),
         }),
         Ok(Some(None))
@@ -327,14 +328,12 @@ fn guarded_reply_decodes_content_after_approval_from_same_response() {
     ));
     let (approval, body) = n
         .receive_projected(0, |event| match event {
-            ProjectedEvent::Reply(reply) => reply.project_guarded::<_, MessageTarget, Approved, Body>(
-                &receipt,
-                |header| {
+            ProjectedEvent::Reply(reply) => reply
+                .project_guarded::<_, MessageTarget, Approved, Body>(&receipt, |header| {
                     assert_eq!((header.chat_id.get(), header.id.get()), (-72, 42));
                     APPROVED.with(|state| state.set(true));
                     Some(Approved(header.id.get()))
-                },
-            ),
+                }),
             _ => panic!("reply"),
         })
         .unwrap()
